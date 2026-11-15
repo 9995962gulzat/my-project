@@ -546,6 +546,7 @@ const SUPABASE_KEY = 'sb_publishable_4zmGXK4KJMRRbYZkXTLXjA_R3aaoWVM'; // пуб
 
 // запоминаем до создания клиента: Supabase сам очищает адрес после входа
 const CAME_FROM_AUTH = /access_token|[?&]code=|error_description/.test(location.href);
+const AUTH_FAILED = /error_description/.test(location.href);
 
 const sb = (window.supabase && window.supabase.createClient)
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
@@ -768,7 +769,7 @@ async function initAuth() {
   if (CAME_FROM_AUTH) {
     history.replaceState(null, '', location.pathname);
     if (auth.user) { state.view = 'profile'; showToast('Вы вошли'); }
-    else if (/error_description/.test(location.href)) showToast('Вход не удался', 'err');
+    else if (AUTH_FAILED) showToast('Вход не удался', 'err');
   }
   render();
   sb.auth.onAuthStateChange(async (event, session) => {
