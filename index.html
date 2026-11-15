@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Агротрейдинг · P&L</title>
+<meta name="theme-color" content="#060f1a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Агро P&L" />
+<meta name="mobile-web-app-capable" content="yes" />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%23060f1a'/%3E%3Crect width='192' height='192' rx='40' fill='none' stroke='%233b9eff' stroke-width='2'/%3E%3Ctext x='96' y='128' font-size='100' text-anchor='middle'%3E%F0%9F%8C%BE%3C/text%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%23060f1a'/%3E%3Ctext x='96' y='128' font-size='100' text-anchor='middle'%3E%F0%9F%8C%BE%3C/text%3E%3C/svg%3E" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet" />
+
+<script>
+  try {
+    const manifest = {
+      name: "Агротрейдинг · P&L Калькулятор",
+      short_name: "Агро P&L",
+      description: "Калькулятор P&L, ROI и ДДС для агротрейдинга",
+      start_url: ".",
+      display: "standalone",
+      background_color: "#060f1a",
+      theme_color: "#060f1a",
+      orientation: "portrait-primary",
+      icons: [
+        { src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%23060f1a'/%3E%3Ctext x='96' y='128' font-size='100' text-anchor='middle'%3E%F0%9F%8C%BE%3C/text%3E%3C/svg%3E", sizes: "192x192", type: "image/svg+xml" },
+        { src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='100' fill='%23060f1a'/%3E%3Ctext x='256' y='340' font-size='280' text-anchor='middle'%3E%F0%9F%8C%BE%3C/text%3E%3C/svg%3E", sizes: "512x512", type: "image/svg+xml" }
+      ]
+    };
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/json" }));
+    document.head.appendChild(link);
+  } catch (e) {}
+</script>
+
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: #060f1a; overscroll-behavior-y: none; }
+  body { font-family: 'DM Sans', sans-serif; color: #c8dff0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0; -webkit-font-smoothing: antialiased; }
+  input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type=number] { -moz-appearance: textfield; }
+  ::selection { background: #3b9eff44; }
+
+  .app { max-width: 480px; margin: 0 auto; padding: 16px 16px 40px; }
+
+  .header { margin-bottom: 16px; padding-top: 8px; }
+  .header .tag { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .header .tag span:first-child { font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 3px; color: #3b9eff; text-transform: uppercase; }
+  .header .dot { width: 4px; height: 4px; border-radius: 50%; background: #3b9eff; opacity: .5; }
+  .header .sub { font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 1px; color: #4a6a8a; }
+  .header h1 { font-size: 24px; font-weight: 700; color: #e8f4ff; margin: 0; letter-spacing: -0.5px; }
+
+  .fx { background: #0a1828; border: 1px solid #1a3050; border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+  .fx-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .fx-title { font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 2px; text-transform: uppercase; color: #3b9eff; }
+  .fx-date { font-size: 10px; font-family: 'DM Mono', monospace; color: #4a6a8a; }
+  .fx-date.err { color: #ff9b6b; }
+  .fx-rates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .fx-rate { background: #0d1b2a; border: 1px solid #1e3a5f; border-radius: 8px; padding: 8px 6px; text-align: center; cursor: pointer; font-family: 'DM Mono', monospace; color: #c8dff0; }
+  .fx-rate.active { border-color: #3b9eff; background: #0d2a4a; }
+  .fx-rate .code { font-size: 10px; color: #6a8aaa; letter-spacing: 1px; }
+  .fx-rate.active .code { color: #3b9eff; }
+  .fx-rate .v { font-size: 14px; font-weight: 500; margin-top: 2px; color: #e8f4ff; }
+  .fx-rate .ch { font-size: 9.5px; margin-top: 2px; }
+  .fx-note { font-size: 10px; color: #4a6a8a; margin-top: 8px; font-family: 'DM Mono', monospace; }
+  .fx-btn { background: transparent; border: 1px solid #1e3a5f; color: #3b9eff; border-radius: 6px; padding: 4px 8px; font-size: 10px; font-family: 'DM Mono', monospace; cursor: pointer; }
+
+  .tabs { display: flex; background: #0a1828; border-radius: 10px; padding: 4px; margin-bottom: 16px; border: 1px solid #1a3050; position: sticky; top: 8px; z-index: 10; backdrop-filter: blur(8px); }
+  .tabs button { flex: 1; padding: 10px 2px; border-radius: 7px; border: none; cursor: pointer; background: transparent; color: #6a8aaa; font-size: 11px; font-family: 'DM Sans', sans-serif; font-weight: 500; transition: all .2s; white-space: nowrap; }
+  .tabs button.active { background: #1e3a5f; color: #e8f4ff; }
+
+  .card { background: #0a1828; border-radius: 12px; padding: 18px; border: 1px solid #1a3050; margin-bottom: 16px; }
+  .section-title { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 2px; text-transform: uppercase; color: #3b9eff; }
+  .section-title .line { flex: 1; height: 1px; background: linear-gradient(90deg, #1e3a5f, transparent); }
+
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 10.5px; font-family: 'DM Mono', monospace; letter-spacing: 1.5px; text-transform: uppercase; color: #8a9bb0; margin-bottom: 6px; }
+  .field-input { display: flex; align-items: center; background: #0d1b2a; border: 1px solid #1e3a5f; border-radius: 8px; overflow: hidden; }
+  .field-input:focus-within { border-color: #3b9eff; }
+  .field-input .prefix { padding: 11px 12px; color: #3b9eff; font-family: 'DM Mono', monospace; font-size: 13px; border-right: 1px solid #1e3a5f; background: #0a1520; }
+  .field-input input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: #e8f4ff; padding: 11px 12px; font-family: 'DM Mono', monospace; font-size: 15px; }
+  .field-input .suffix { padding: 11px 10px; color: #8a9bb0; font-family: 'DM Mono', monospace; font-size: 11px; white-space: nowrap; }
+  .field .hint { font-size: 10.5px; color: #4a6a8a; margin-top: 4px; font-family: 'DM Mono', monospace; }
+
+  .seg { display: flex; background: #0d1b2a; border: 1px solid #1e3a5f; border-radius: 8px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; border: none; background: transparent; color: #6a8aaa; padding: 9px 4px; border-radius: 6px; font-size: 11.5px; font-family: 'DM Sans', sans-serif; cursor: pointer; }
+  .seg button.active { background: #1e3a5f; color: #e8f4ff; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .calc-line { font-size: 11px; font-family: 'DM Mono', monospace; color: #8ac8b0; background: #0d1f1a; border: 1px solid #1a4035; border-radius: 8px; padding: 9px 11px; margin-bottom: 14px; }
+
+  .result-banner { border-radius: 12px; padding: 18px; margin-bottom: 16px; position: relative; overflow: hidden; }
+  .result-banner.profit { background: linear-gradient(135deg, #0a2a1a 0%, #081d14 100%); border: 1px solid #00a86b; }
+  .result-banner.loss { background: linear-gradient(135deg, #2a0a0a 0%, #1d0808 100%); border: 1px solid #cc3333; }
+  .result-banner .stripe { position: absolute; top: 0; left: 0; right: 0; height: 2px; }
+  .result-banner.profit .stripe { background: linear-gradient(90deg, #00d4aa, #00a86b); }
+  .result-banner.loss .stripe { background: linear-gradient(90deg, #ff4444, #cc3333); }
+  .result-banner .status { font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 10px; }
+  .result-banner.profit .status { color: #00a86b; }
+  .result-banner.loss .status { color: #cc3333; }
+  .result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .result-grid .lbl { font-size: 9.5px; color: #6a9a7a; font-family: 'DM Mono', monospace; margin-bottom: 4px; }
+  .result-grid .val { font-size: 22px; font-weight: 700; font-family: 'DM Mono', monospace; }
+  .result-grid .kzt { font-size: 11px; font-family: 'DM Mono', monospace; color: #8ab8a0; margin-top: 3px; }
+  .profit .val { color: #00d4aa; }
+  .loss .val { color: #ff6666; }
+
+  .pl-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #0f2540; gap: 8px; }
+  .pl-row .label { font-size: 12px; color: #8a9bb0; }
+  .pl-row .amt { font-size: 13px; font-family: 'DM Mono', monospace; font-weight: 500; white-space: nowrap; }
+  .pl-total { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 10px; border-top: 1px solid #1e3a5f; }
+  .pl-total .label { font-size: 13px; color: #e8f4ff; font-weight: 600; }
+  .pl-total .amt { font-size: 16px; font-family: 'DM Mono', monospace; font-weight: 700; text-align: right; }
+  .pl-total .amt small { display: block; font-size: 11px; font-weight: 500; color: #6a8aaa; margin-top: 2px; }
+
+  .metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+  .metric { border-radius: 10px; padding: 14px 14px; position: relative; overflow: hidden; background: #0a1828; border: 1px solid #1a3050; }
+  .metric.accent { background: linear-gradient(135deg, #0d2a4a 0%, #0a1f38 100%); border-color: #3b9eff; }
+  .metric .stripe { position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, #3b9eff, #00d4aa); }
+  .metric .lbl { font-size: 9.5px; font-family: 'DM Mono', monospace; letter-spacing: 1.5px; text-transform: uppercase; color: #6a8aaa; margin-bottom: 6px; }
+  .metric.accent .lbl { color: #3b9eff; }
+  .metric .val { font-size: 18px; font-weight: 700; color: #c8dff0; font-family: 'DM Mono', monospace; letter-spacing: -0.5px; }
+  .metric.accent .val { color: #e8f4ff; }
+  .metric .sub { font-size: 10px; color: #4a6a8a; margin-top: 4px; font-family: 'DM Mono', monospace; }
+
+  .cf-row { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid #0f2540; }
+  .cf-row .day { width: 38px; text-align: center; font-size: 9.5px; font-family: 'DM Mono', monospace; color: #3b9eff; background: #0d1f35; border-radius: 4px; padding: 3px 0; flex-shrink: 0; }
+  .cf-row .lbl { flex: 1; font-size: 11px; color: #8a9bb0; }
+  .cf-row .amt { font-size: 12px; font-family: 'DM Mono', monospace; font-weight: 600; min-width: 80px; text-align: right; }
+  .cf-row .bal { font-size: 10.5px; font-family: 'DM Mono', monospace; min-width: 70px; text-align: right; }
+
+  .warning { margin-top: 10px; padding: 10px 12px; background: #1a0f0a; border-radius: 8px; border: 1px solid #663322; font-size: 11.5px; color: #ff9b6b; }
+  .footer-note { font-size: 9.5px; font-family: 'DM Mono', monospace; color: #2a4a6a; text-align: center; margin-top: 8px; }
+
+  .install-hint { display: none; background: #0d2a4a; border: 1px solid #3b9eff; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; font-size: 12px; color: #cfe6ff; line-height: 1.5; }
+  .install-hint.show { display: block; }
+  .install-hint b { color: #fff; }
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+
+<script>
+const fmt = (n) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Math.round(n));
+const fmt2 = (n) => new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+const fmtPct = (n) => new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n);
+
+const CUR = {
+  USD: { sym: '$', name: 'Доллар США' },
+  EUR: { sym: '€', name: 'Евро' },
+  RUB: { sym: '₽', name: 'Российский рубль' },
+};
+
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+
+const state = {
+  currency: 'USD',
+  volume: 1000,
+  buyPrice: 160,
+  sellPrice: 200,
+  logistics: 12,
+  storageMode: 'supplier',   // 'supplier' — у поставщика (фикс.), 'warehouse' — частный склад (ставка × срок)
+  storageFixed: 0,           // за тонну, не зависит от срока
+  storageRate: 2,            // средняя ставка частного склада за тонну за период
+  storageUnit: 'month',      // 'day' | 'month'
+  storageTerm: 1,            // сколько дней / месяцев
+  lab: 1500,
+  credit: 0,
+  creditRate: 18,
+  dealDays: 45,
+  ownFunds: 50000,
+  deferral: 30,
+  payrollMonthly: 0,
+  adminMonthly: 0,
+  tab: 'deal'
+};
+
+// Курсы: тенге за 1 единицу валюты
+const fx = {
+  rates: { USD: null, EUR: null, RUB: null },
+  change: { USD: 0, EUR: 0, RUB: 0 },
+  date: null,
+  status: 'loading',   // 'loading' | 'ok' | 'cached' | 'error'
+  manual: {},          // курс, введённый вручную, по валюте
+};
+
+const cachedFx = store.get('agro-fx');
+if (cachedFx && cachedFx.rates) {
+  fx.rates = Object.assign(fx.rates, cachedFx.rates);
+  fx.change = Object.assign(fx.change, cachedFx.change || {});
+  fx.date = cachedFx.date;
+  fx.status = 'cached';
+}
+
+function rateFor(cur) {
+  const m = fx.manual[cur];
+  if (m > 0) return m;
+  return fx.rates[cur] || 0;
+}
+
+async function loadRates() {
+  fx.status = fx.rates.USD ? 'cached' : 'loading';
+  renderKeepFocus();
+  try {
+    const res = await fetch('/api/rate', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!data.rates || !data.rates.USD) throw new Error('нет курса');
+    for (const c of Object.keys(CUR)) {
+      if (data.rates[c]) { fx.rates[c] = data.rates[c].rate; fx.change[c] = data.rates[c].change || 0; }
+    }
+    fx.date = data.date;
+    fx.status = 'ok';
+    store.set('agro-fx', { rates: fx.rates, change: fx.change, date: fx.date });
+  } catch (e) {
+    fx.status = fx.rates.USD ? 'cached' : 'error';
+  }
+  renderKeepFocus();
+}
+
+function storageCost() {
+  const { volume, storageMode, storageFixed, storageRate, storageTerm } = state;
+  if (storageMode === 'supplier') return volume * storageFixed;
+  return volume * storageRate * storageTerm;
+}
+
+function calc() {
+  const { volume, buyPrice, sellPrice, logistics, lab, credit, creditRate, dealDays, ownFunds, deferral, payrollMonthly, adminMonthly } = state;
+  const revenue = volume * sellPrice;
+  const costGoods = volume * buyPrice;
+  const logisticsCost = volume * logistics;
+  const storage = storageCost();
+  const creditInterest = credit * (creditRate / 100) * (dealDays / 365);
+  const payrollCost = payrollMonthly * (dealDays / 30);
+  const adminCost = adminMonthly * (dealDays / 30);
+  const totalCost = costGoods + logisticsCost + storage + lab + creditInterest + payrollCost + adminCost;
+  const grossProfit = revenue - costGoods;
+  const netProfit = revenue - totalCost;
+  const grossMargin = revenue ? (grossProfit / revenue) * 100 : 0;
+  const netMargin = revenue ? (netProfit / revenue) * 100 : 0;
+  const roi = (netProfit / (ownFunds || 1)) * 100;
+  const roiAnnual = roi * (365 / (dealDays || 1));
+  const breakEvenPrice = volume ? totalCost / volume : 0;
+
+  const cashFlow = [];
+  const afterBuy = ownFunds - costGoods;
+  cashFlow.push({ day: 0, label: 'Закупка товара', amount: -costGoods, balance: afterBuy });
+  const after3 = afterBuy - logisticsCost - lab;
+  cashFlow.push({ day: 3, label: 'Логистика + лаборатория', amount: -(logisticsCost + lab), balance: after3 });
+  let runningBalance = after3;
+  if (storage > 0) {
+    runningBalance -= storage;
+    cashFlow.push({ day: 10, label: state.storageMode === 'supplier' ? 'Хранение у поставщика' : 'Хранение (частный склад)', amount: -storage, balance: runningBalance });
+  }
+  if (payrollCost + adminCost > 0) {
+    runningBalance -= payrollCost + adminCost;
+    cashFlow.push({ day: Math.round(dealDays / 2), label: 'ФОТ + админ. расходы', amount: -(payrollCost + adminCost), balance: runningBalance });
+  }
+  const payDay = dealDays + deferral;
+  cashFlow.push({ day: payDay, label: 'Оплата от покупателя', amount: revenue, balance: runningBalance + revenue });
+  if (creditInterest > 0 || credit > 0) {
+    cashFlow.push({ day: payDay + 2, label: 'Погашение кредита + %', amount: -(credit + creditInterest), balance: runningBalance + revenue - credit - creditInterest });
+  }
+
+  return { revenue, costGoods, logisticsCost, storage, lab, creditInterest, payrollCost, adminCost, totalCost, grossProfit, netProfit, grossMargin, netMargin, roi, roiAnnual, breakEvenPrice, cashFlow };
+}
+
+function field(id, label, value, opts = {}) {
+  const { prefix = '', suffix = '', hint = '' } = opts;
+  return `
+    <div class="field">
+      <label>${label}</label>
+      <div class="field-input">
+        ${prefix ? `<span class="prefix">${prefix}</span>` : ''}
+        <input type="number" inputmode="decimal" id="${id}" value="${value}" />
+        ${suffix ? `<span class="suffix">${suffix}</span>` : ''}
+      </div>
+      ${hint ? `<div class="hint">${hint}</div>` : ''}
+    </div>
+  `;
+}
+
+function seg(key, options) {
+  return `<div class="seg">${options.map(([v, l]) => `<button data-seg="${key}" data-val="${v}" class="${state[key] === v ? 'active' : ''}">${l}</button>`).join('')}</div>`;
+}
+
+function fxBlock() {
+  let dateText;
+  if (fx.status === 'loading') dateText = '<span class="fx-date">загрузка курса…</span>';
+  else if (fx.status === 'ok') dateText = `<span class="fx-date">НБ РК на ${fx.date}</span>`;
+  else if (fx.status === 'cached') dateText = `<span class="fx-date err">НБ РК на ${fx.date} · сохранённый</span>`;
+  else dateText = '<span class="fx-date err">курс недоступен — введите вручную</span>';
+
+  const cells = Object.keys(CUR).map(c => {
+    const r = rateFor(c);
+    const ch = fx.manual[c] > 0 ? null : fx.change[c];
+    const chHtml = ch === null ? '<div class="ch" style="color:#ffcb6b">вручную</div>'
+      : ch ? `<div class="ch" style="color:${ch > 0 ? '#00d4aa' : '#ff6b6b'}">${ch > 0 ? '▲ +' : '▼ '}${fmt2(ch)}</div>` : '<div class="ch" style="color:#4a6a8a">—</div>';
+    return `<button class="fx-rate ${state.currency === c ? 'active' : ''}" data-cur="${c}">
+      <div class="code">${CUR[c].sym} ${c}</div>
+      <div class="v">${r ? fmt2(r) + ' ₸' : '—'}</div>
+      ${chHtml}
+    </button>`;
+  }).join('');
+
+  return `
+    <div class="fx">
+      <div class="fx-top">
+        <span class="fx-title">💱 Курс и валюта сделки</span>
+        ${dateText}
+      </div>
+      <div class="fx-rates">${cells}</div>
+      <div class="fx-note">Нажмите на валюту, чтобы считать сделку в ней · <button class="fx-btn" id="fxReload">↻ обновить</button></div>
+    </div>
+  `;
+}
+
+function render() {
+  const c = calc();
+  const s = CUR[state.currency].sym;
+  const rate = rateFor(state.currency);
+  const kzt = (v) => rate ? `${fmt(v * rate)} ₸` : '— ₸';
+  const isProfit = c.netProfit > 0;
+  const hasGap = c.cashFlow.some(r => r.balance < 0);
+
+  let tabContent = '';
+  if (state.tab === 'deal') {
+    const unitWord = state.storageUnit === 'day' ? 'день' : 'месяц';
+    const unitPlural = state.storageUnit === 'day' ? 'дней' : 'мес.';
+    const storageFields = state.storageMode === 'supplier'
+      ? `${field('storageFixed', 'Стоимость хранения', state.storageFixed, { prefix: s, suffix: '/ тонна', hint: 'Фиксированная сумма, не зависит от срока. Часто бесплатно — оставьте 0' })}`
+      : `
+        <div class="field"><label>Ставка за</label>${seg('storageUnit', [['day', 'день'], ['month', 'месяц']])}</div>
+        <div class="row2">
+          ${field('storageRate', 'Средняя ставка', state.storageRate, { prefix: s, suffix: `/т/${state.storageUnit === 'day' ? 'дн' : 'мес'}` })}
+          ${field('storageTerm', 'Срок хранения', state.storageTerm, { suffix: unitPlural })}
+        </div>
+        <div class="calc-line">${fmt(state.volume)} т × ${s}${fmt2(state.storageRate)} × ${state.storageTerm} ${unitPlural} = <b>${s}${fmt(c.storage)}</b></div>
+      `;
+    tabContent = `
+      <div class="section-title"><span>🌾 Товар</span><div class="line"></div></div>
+      ${field('volume', 'Объём', state.volume, { suffix: 'тонн' })}
+      ${field('buyPrice', 'Цена закупки', state.buyPrice, { prefix: s, suffix: '/ тонна', hint: 'Цена у фермера или на элеваторе' })}
+      ${field('sellPrice', 'Цена продажи', state.sellPrice, { prefix: s, suffix: '/ тонна', hint: 'Цена экспортёру / переработчику' })}
+      <div class="section-title" style="margin-top:18px"><span>📋 Расходы</span><div class="line"></div></div>
+      ${field('logistics', 'Логистика', state.logistics, { prefix: s, suffix: '/ тонна', hint: 'Транспорт, перевалка' })}
+      <div class="field"><label>Хранение</label>${seg('storageMode', [['supplier', 'У поставщика'], ['warehouse', 'Частный склад']])}</div>
+      ${storageFields}
+      ${field('lab', 'Лаборатория и документы', state.lab, { prefix: s, suffix: 'итого' })}
+    `;
+  } else if (state.tab === 'finance') {
+    const autoRate = fx.rates[state.currency];
+    tabContent = `
+      <div class="section-title"><span>🏦 Финансирование</span><div class="line"></div></div>
+      ${field('ownFunds', 'Собственные средства', state.ownFunds, { prefix: s, hint: 'Сколько вкладываешь своих денег' })}
+      ${field('credit', 'Кредит / финансирование', state.credit, { prefix: s, hint: '0 если без заёмных средств' })}
+      ${field('creditRate', 'Ставка кредита', state.creditRate, { suffix: '% / год' })}
+      <div class="section-title" style="margin-top:18px"><span>💱 Курс вручную</span><div class="line"></div></div>
+      ${field('manualRate', `Курс ${state.currency} → ₸`, fx.manual[state.currency] || '', { suffix: '₸', hint: autoRate ? `Пусто = курс НБ РК (${fmt2(autoRate)} ₸). Заполните, чтобы посчитать по своему курсу` : 'Курс НБ РК недоступен — введите курс, чтобы видеть суммы в тенге' })}
+    `;
+  } else if (state.tab === 'opex') {
+    tabContent = `
+      <div class="section-title"><span>👥 ФОТ</span><div class="line"></div></div>
+      ${field('payrollMonthly', 'Зарплатный фонд', state.payrollMonthly, { prefix: s, suffix: '/ месяц', hint: 'Зарплаты + налоги команды, занятой на сделке' })}
+      <div class="section-title" style="margin-top:18px"><span>🏢 Админ. расходы</span><div class="line"></div></div>
+      ${field('adminMonthly', 'Офис, связь, прочее', state.adminMonthly, { prefix: s, suffix: '/ месяц', hint: 'Аренда офиса, связь, бухгалтерия, банк' })}
+      <div class="hint" style="margin-top:-6px">Расходы распределяются пропорционально длительности сделки (${state.dealDays} дней)</div>
+    `;
+  } else {
+    tabContent = `
+      <div class="section-title"><span>📅 Сроки</span><div class="line"></div></div>
+      ${field('dealDays', 'Длительность сделки', state.dealDays, { suffix: 'дней', hint: 'От закупки до отгрузки покупателю' })}
+      ${field('deferral', 'Отсрочка оплаты', state.deferral, { suffix: 'дней', hint: 'Через сколько дней платит покупатель' })}
+    `;
+  }
+
+  const plRows = [
+    ['Выручка', c.revenue, '#00d4aa', '+'],
+    ['Себестоимость товара', -c.costGoods, '#ff6b6b', '−'],
+    ['Логистика', -c.logisticsCost, '#ff9b6b', '−'],
+    [state.storageMode === 'supplier' ? 'Хранение у поставщика' : 'Хранение (частный склад)', -c.storage, '#ff9b6b', '−'],
+    ['Лаборатория/документы', -c.lab, '#ffcb6b', '−'],
+    ['ФОТ', -c.payrollCost, '#ffcb6b', '−'],
+    ['Админ. расходы', -c.adminCost, '#ffcb6b', '−'],
+    ['Проценты по кредиту', -c.creditInterest, '#ffcb6b', '−'],
+  ].filter(([, v]) => v !== 0).map(([label, val, color, sign]) => `
+    <div class="pl-row">
+      <span class="label">${label}</span>
+      <span class="amt" style="color:${color}">${sign} ${s}${fmt(Math.abs(val))}</span>
+    </div>
+  `).join('');
+
+  const cfRows = c.cashFlow.map(row => `
+    <div class="cf-row">
+      <div class="day">д.${row.day}</div>
+      <div class="lbl">${row.label}</div>
+      <div class="amt" style="color:${row.amount > 0 ? '#00d4aa' : '#ff6b6b'}">${row.amount > 0 ? '+' : ''}${s}${fmt(row.amount)}</div>
+      <div class="bal" style="color:${row.balance < 0 ? '#ff6b3b' : '#4a8a7a'}">=${s}${fmt(row.balance)}</div>
+    </div>
+  `).join('');
+
+  document.getElementById('app').innerHTML = `
+    <div class="header">
+      <div class="tag"><span>Агротрейдинг</span><div class="dot"></div><span class="sub">Финансовый калькулятор</span></div>
+      <h1>P&L · ROI · ДДС</h1>
+    </div>
+
+    <div class="install-hint" id="installHint">
+      <span>📲 Установи на главный экран: <b>Поделиться → На экран «Домой»</b> (Safari) или <b>меню → Установить приложение</b> (Chrome)</span>
+    </div>
+
+    ${fxBlock()}
+
+    <div class="tabs">
+      <button class="${state.tab === 'deal' ? 'active' : ''}" data-tab="deal">📦 Сделка</button>
+      <button class="${state.tab === 'finance' ? 'active' : ''}" data-tab="finance">💰 Финансы</button>
+      <button class="${state.tab === 'opex' ? 'active' : ''}" data-tab="opex">👥 ФОТ/Админ</button>
+      <button class="${state.tab === 'timing' ? 'active' : ''}" data-tab="timing">⏱ Сроки</button>
+    </div>
+
+    <div class="card">${tabContent}</div>
+
+    <div class="result-banner ${isProfit ? 'profit' : 'loss'}">
+      <div class="stripe"></div>
+      <div class="status">${isProfit ? '✓ Сделка прибыльная' : '✗ Сделка убыточная'}</div>
+      <div class="result-grid">
+        <div>
+          <div class="lbl">ЧИСТАЯ ПРИБЫЛЬ</div>
+          <div class="val">${s}${fmt(c.netProfit)}</div>
+          <div class="kzt">≈ ${kzt(c.netProfit)}</div>
+        </div>
+        <div>
+          <div class="lbl">ROI СДЕЛКИ</div>
+          <div class="val">${fmtPct(c.roi)}%</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><span>📊 P&L Разбивка</span><div class="line"></div></div>
+      ${plRows}
+      <div class="pl-total">
+        <span class="label">Итого (P&L)</span>
+        <span class="amt" style="color:${isProfit ? '#00d4aa' : '#ff6666'}">${isProfit ? '+' : ''}${s}${fmt(c.netProfit)}<small>≈ ${kzt(c.netProfit)}</small></span>
+      </div>
+    </div>
+
+    <div class="metrics-grid">
+      <div class="metric"><div class="lbl">Маржа валовая</div><div class="val">${fmtPct(c.grossMargin)}%</div><div class="sub">от выручки</div></div>
+      <div class="metric"><div class="lbl">Маржа чистая</div><div class="val">${fmtPct(c.netMargin)}%</div><div class="sub">от выручки</div></div>
+      <div class="metric accent"><div class="stripe"></div><div class="lbl">ROI годовой</div><div class="val">${fmtPct(c.roiAnnual)}%</div><div class="sub">за ${state.dealDays} дней</div></div>
+      <div class="metric"><div class="lbl">Точка безубыточности</div><div class="val">${s}${fmtPct(c.breakEvenPrice)}/т</div><div class="sub">≈ ${kzt(c.breakEvenPrice)}/т</div></div>
+      <div class="metric"><div class="lbl">Выручка</div><div class="val">${s}${fmt(c.revenue)}</div><div class="sub">≈ ${kzt(c.revenue)}</div></div>
+      <div class="metric"><div class="lbl">Расходы всего</div><div class="val">${s}${fmt(c.totalCost)}</div><div class="sub">≈ ${kzt(c.totalCost)}</div></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><span>💸 ДДС — движение денег</span><div class="line"></div></div>
+      ${cfRows}
+      ${hasGap ? '<div class="warning">⚠️ Кассовый разрыв! Нужно доп. финансирование или кредит</div>' : ''}
+    </div>
+
+    <div class="footer-note">Ориентировочный расчёт · суммы в ${state.currency}${rate ? ` · 1 ${state.currency} = ${fmt2(rate)} ₸` : ''} · курс: НБ РК</div>
+  `;
+
+  if (!window.matchMedia('(display-mode: standalone)').matches && !window.navigator.standalone) {
+    const hint = document.getElementById('installHint');
+    if (hint) hint.classList.add('show');
+  }
+  attachListeners();
+}
+
+const NUM_FIELDS = ['volume', 'buyPrice', 'sellPrice', 'logistics', 'storageFixed', 'storageRate', 'storageTerm', 'lab', 'credit', 'creditRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
+
+function attachListeners() {
+  document.querySelectorAll('.tabs button').forEach(btn => {
+    btn.addEventListener('click', () => { state.tab = btn.dataset.tab; render(); });
+  });
+  document.querySelectorAll('[data-seg]').forEach(btn => {
+    btn.addEventListener('click', () => { state[btn.dataset.seg] = btn.dataset.val; render(); });
+  });
+  document.querySelectorAll('[data-cur]').forEach(btn => {
+    btn.addEventListener('click', () => { state.currency = btn.dataset.cur; render(); });
+  });
+  const reload = document.getElementById('fxReload');
+  if (reload) reload.addEventListener('click', () => { fx.manual = {}; loadRates(); });
+
+  NUM_FIELDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', (e) => { state[id] = Number(e.target.value) || 0; renderKeepFocus(); });
+  });
+  const mr = document.getElementById('manualRate');
+  if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = Number(e.target.value) || 0; renderKeepFocus(); });
+}
+
+function renderKeepFocus() {
+  const active = document.activeElement;
+  const activeId = active && active.id;
+  let selStart = null, selEnd = null;
+  try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (e) {}
+  render();
+  if (activeId) {
+    const el = document.getElementById(activeId);
+    if (el && el.tagName === 'INPUT') {
+      el.focus();
+      try { el.setSelectionRange(selStart, selEnd); } catch (e) {}
+    }
+  }
+}
+
+render();
+loadRates();
+
+if ('serviceWorker' in navigator) {
+  try {
+    const swCode = `
+      self.addEventListener('install', e => self.skipWaiting());
+      self.addEventListener('activate', e => self.clients.claim());
+      self.addEventListener('fetch', e => { e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); });
+    `;
+    navigator.serviceWorker.register(URL.createObjectURL(new Blob([swCode], { type: 'application/javascript' }))).catch(() => {});
+  } catch (e) {}
+}
+</script>
+</body>
+</html>
