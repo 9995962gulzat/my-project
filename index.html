@@ -137,7 +137,35 @@
   .install-hint { display: none; background: #0d2a4a; border: 1px solid #3b9eff; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; font-size: 12px; color: #cfe6ff; line-height: 1.5; }
   .install-hint.show { display: block; }
   .install-hint b { color: #fff; }
+
+  .userbar { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; font-family: 'DM Mono', monospace; color: #6a8aaa; }
+  .link-btn { background: none; border: none; color: #3b9eff; font-size: 11px; font-family: 'DM Mono', monospace; cursor: pointer; padding: 0; text-decoration: underline; }
+  .nav { display: flex; gap: 6px; margin-bottom: 16px; }
+  .nav button { flex: 1; padding: 10px 4px; border-radius: 9px; border: 1px solid #1a3050; background: #0a1828; color: #6a8aaa; font-size: 12px; font-family: 'DM Sans', sans-serif; font-weight: 500; cursor: pointer; }
+  .nav button.active { background: #1e3a5f; color: #e8f4ff; border-color: #3b9eff; }
+  .editing { font-size: 11.5px; color: #ffcb6b; background: #1a160a; border: 1px solid #5a4a1a; border-radius: 8px; padding: 9px 12px; margin-bottom: 14px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .primary-btn { width: 100%; background: #3b9eff; color: #06121f; border: none; border-radius: 9px; padding: 13px; font-size: 14px; font-weight: 700; font-family: 'DM Sans', sans-serif; cursor: pointer; }
+  .primary-btn:disabled { opacity: .6; }
+  .ghost-btn { width: 100%; background: transparent; color: #8ab8ff; border: 1px solid #1e3a5f; border-radius: 9px; padding: 11px; font-size: 13px; font-family: 'DM Sans', sans-serif; cursor: pointer; margin-top: 8px; }
+  .google-btn { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; background: #fff; color: #1f1f1f; border: none; border-radius: 9px; padding: 12px; font-size: 14px; font-weight: 600; font-family: 'DM Sans', sans-serif; cursor: pointer; }
+  .or { display: flex; align-items: center; gap: 10px; margin: 16px 0; color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; text-transform: uppercase; letter-spacing: 1.5px; }
+  .or::before, .or::after { content: ''; flex: 1; height: 1px; background: #1e3a5f; }
+  .text { font-size: 13px; color: #c8dff0; line-height: 1.5; margin: 0 0 12px; }
+  .empty { font-size: 12.5px; color: #6a8aaa; text-align: center; padding: 18px 0; line-height: 1.6; }
+  .deal-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid #0f2540; }
+  .deal-main { flex: 1; min-width: 0; cursor: pointer; }
+  .deal-title { font-size: 13.5px; color: #e8f4ff; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .deal-meta { font-size: 10.5px; color: #6a8aaa; font-family: 'DM Mono', monospace; margin-top: 3px; }
+  .deal-nums { text-align: right; cursor: pointer; }
+  .deal-profit { font-size: 13.5px; font-weight: 700; font-family: 'DM Mono', monospace; }
+  .del-btn { background: transparent; border: 1px solid #2a3a50; color: #6a8aaa; border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer; }
+  .del-btn.yes { border-color: #cc3333; color: #ff6666; }
+  .pl-row .label small { color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 50; padding: 11px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; box-shadow: 0 6px 24px #0008; }
+  .toast.ok { background: #0a2a1a; border: 1px solid #00a86b; color: #8affd0; }
+  .toast.err { background: #2a0a0a; border: 1px solid #cc3333; color: #ff9b9b; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 <div class="app" id="app"></div>
@@ -177,8 +205,19 @@ const state = {
   deferral: 30,
   payrollMonthly: 0,
   adminMonthly: 0,
-  tab: 'deal'
+  tab: 'deal',
+  view: 'calc',          // 'calc' | 'deals' | 'profile' | 'login'
+  editingId: null,       // id открытой сохранённой сделки
+  editingTitle: '',
+  dealTitle: '',
+  dealCrop: '',
 };
+
+// Поля калькулятора, которые сохраняются в сделку
+const INPUT_KEYS = ['currency', 'volume', 'buyPrice', 'sellPrice', 'logistics', 'storageMode', 'storageFixed', 'storageRate', 'storageUnit', 'storageTerm', 'lab', 'credit', 'creditRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
+const DEFAULTS = Object.fromEntries(INPUT_KEYS.map(k => [k, state[k]]));
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 // Курсы: тенге за 1 единицу валюты
 const fx = {
@@ -404,15 +443,39 @@ function render() {
     </div>
   `).join('');
 
-  document.getElementById('app').innerHTML = `
+  const shell = `
     <div class="header">
       <div class="tag"><span>Агротрейдинг</span><div class="dot"></div><span class="sub">Финансовый калькулятор</span></div>
       <h1>P&L · ROI · ДДС</h1>
+      <div class="userbar">${auth.user
+        ? `<span>👤 ${esc(auth.user.email || '')}</span>`
+        : `<span>Вы не вошли</span><button class="link-btn" data-view="login">Войти</button>`}</div>
     </div>
 
     <div class="install-hint" id="installHint">
       <span>📲 Установи на главный экран: <b>Поделиться → На экран «Домой»</b> (Safari) или <b>меню → Установить приложение</b> (Chrome)</span>
     </div>
+
+    <div class="nav">
+      <button class="${state.view === 'calc' ? 'active' : ''}" data-view="calc">🧮 Калькулятор</button>
+      <button class="${state.view === 'deals' ? 'active' : ''}" data-view="deals">📋 Мои сделки</button>
+      <button class="${state.view === 'profile' || state.view === 'login' ? 'active' : ''}" data-view="${auth.user ? 'profile' : 'login'}">👤 ${auth.user ? 'Профиль' : 'Вход'}</button>
+    </div>
+    ${toastHtml()}
+  `;
+
+  if (state.view !== 'calc') {
+    let body = '';
+    if (state.view === 'deals') body = auth.user ? dealsView() : loginView('Войдите, чтобы видеть сохранённые сделки');
+    else if (state.view === 'profile') body = auth.user ? profileView() : loginView();
+    else body = auth.user ? profileView() : loginView();
+    document.getElementById('app').innerHTML = shell + body;
+    attachListeners();
+    return;
+  }
+
+  document.getElementById('app').innerHTML = shell + `
+    ${state.editingId ? `<div class="editing">✏️ Открыта сделка «${esc(state.editingTitle)}» <button class="link-btn" id="newDeal">Новая сделка</button></div>` : ''}
 
     ${fxBlock()}
 
@@ -465,6 +528,8 @@ function render() {
       ${hasGap ? '<div class="warning">⚠️ Кассовый разрыв! Нужно доп. финансирование или кредит</div>' : ''}
     </div>
 
+    ${saveFormHtml()}
+
     <div class="footer-note">Ориентировочный расчёт · суммы в ${state.currency}${rate ? ` · 1 ${state.currency} = ${fmt2(rate)} ₸` : ''} · курс: НБ РК</div>
   `;
 
@@ -473,6 +538,243 @@ function render() {
     if (hint) hint.classList.add('show');
   }
   attachListeners();
+}
+
+// ───────────── Supabase: вход и сделки ─────────────
+const SUPABASE_URL = 'https://ytmrtligzkrtexxxaomx.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_4zmGXK4KJMRRbYZkXTLXjA_R3aaoWVM'; // публичный ключ; данные защищены правилами RLS
+
+const sb = (window.supabase && window.supabase.createClient)
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
+  : null;
+
+const auth = { user: null, emailSent: '', busy: false, error: '' };
+const deals = { list: [], loading: false, error: '', loaded: false, confirmDelete: null };
+let toast = null;
+
+function showToast(text, kind = 'ok') {
+  toast = { text, kind };
+  renderKeepFocus();
+  clearTimeout(showToast.t);
+  showToast.t = setTimeout(() => { toast = null; renderKeepFocus(); }, 3500);
+}
+function toastHtml() {
+  return toast ? `<div class="toast ${toast.kind}">${esc(toast.text)}</div>` : '';
+}
+
+async function signInGoogle() {
+  if (!sb) return showToast('Нет связи с сервером входа', 'err');
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+  if (error) showToast('Google: ' + error.message, 'err');
+}
+
+async function signInEmail(email) {
+  if (!sb) return showToast('Нет связи с сервером входа', 'err');
+  email = (email || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showToast('Проверьте адрес почты', 'err');
+  auth.busy = true; auth.error = ''; render();
+  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+  auth.busy = false;
+  if (error) { auth.error = error.message; render(); return; }
+  auth.emailSent = email;
+  render();
+}
+
+async function signOut() {
+  if (sb) await sb.auth.signOut();
+  deals.list = []; deals.loaded = false;
+  state.view = 'login';
+  render();
+}
+
+async function loadDeals() {
+  if (!sb || !auth.user) return;
+  deals.loading = true; deals.error = ''; render();
+  const { data, error } = await sb.from('deals').select('*').order('created_at', { ascending: false });
+  deals.loading = false; deals.loaded = true;
+  if (error) deals.error = error.message; else deals.list = data || [];
+  render();
+}
+
+async function saveDeal(asNew) {
+  if (!auth.user) { state.view = 'login'; render(); return; }
+  const title = state.dealTitle.trim();
+  if (!title) return showToast('Введите название сделки', 'err');
+  const c = calc();
+  const inputs = Object.fromEntries(INPUT_KEYS.map(k => [k, state[k]]));
+  inputs.crop = state.dealCrop.trim();
+  const row = {
+    title, currency: state.currency, inputs,
+    revenue: Math.round(c.revenue * 100) / 100,
+    net_profit: Math.round(c.netProfit * 100) / 100,
+    roi: Math.round(c.roi * 10) / 10,
+    fx_rate: rateFor(state.currency) || null,
+  };
+  let res;
+  if (state.editingId && !asNew) res = await sb.from('deals').update(row).eq('id', state.editingId).select().single();
+  else res = await sb.from('deals').insert(row).select().single();
+  if (res.error) return showToast('Не сохранилось: ' + res.error.message, 'err');
+  state.editingId = res.data.id; state.editingTitle = res.data.title;
+  deals.loaded = false;
+  showToast('Сделка сохранена');
+}
+
+function openDeal(id) {
+  const d = deals.list.find(x => x.id === id);
+  if (!d) return;
+  Object.assign(state, DEFAULTS, d.inputs || {});
+  state.currency = d.currency || state.currency;
+  state.dealTitle = d.title; state.dealCrop = (d.inputs && d.inputs.crop) || '';
+  state.editingId = d.id; state.editingTitle = d.title;
+  state.view = 'calc'; state.tab = 'deal';
+  render();
+  window.scrollTo(0, 0);
+}
+
+async function deleteDeal(id) {
+  const { error } = await sb.from('deals').delete().eq('id', id);
+  deals.confirmDelete = null;
+  if (error) return showToast('Не удалилось: ' + error.message, 'err');
+  deals.list = deals.list.filter(x => x.id !== id);
+  if (state.editingId === id) { state.editingId = null; state.editingTitle = ''; }
+  showToast('Сделка удалена');
+}
+
+function newDeal() {
+  Object.assign(state, DEFAULTS);
+  state.editingId = null; state.editingTitle = ''; state.dealTitle = ''; state.dealCrop = '';
+  render();
+}
+
+function saveFormHtml() {
+  const editing = !!state.editingId;
+  return `
+    <div class="card" id="saveCard">
+      <div class="section-title"><span>💾 ${editing ? 'Сохранённая сделка' : 'Добавить сделку'}</span><div class="line"></div></div>
+      <div class="field"><label>Название сделки</label><div class="field-input"><input type="text" id="dealTitle" maxlength="80" placeholder="Например: Лён, Костанай → Китай" value="${esc(state.dealTitle)}" /></div></div>
+      <div class="field"><label>Культура</label><div class="field-input"><input type="text" id="dealCrop" maxlength="40" placeholder="Лён, чечевица, нут…" value="${esc(state.dealCrop)}" /></div></div>
+      ${auth.user ? `
+        <button class="primary-btn" id="saveDeal">${editing ? '💾 Сохранить изменения' : '💾 Сохранить сделку'}</button>
+        ${editing ? '<button class="ghost-btn" id="saveDealNew">＋ Сохранить как новую</button>' : ''}
+        <div class="hint" style="margin-top:8px">Сохраняются все поля калькулятора, прибыль, ROI и курс на момент сохранения</div>
+      ` : `
+        <button class="primary-btn" data-view="login">Войти, чтобы сохранить</button>
+      `}
+    </div>
+  `;
+}
+
+function dealsView() {
+  if (!deals.loaded && !deals.loading) setTimeout(loadDeals, 0);
+  let rows;
+  if (deals.loading && !deals.list.length) rows = '<div class="empty">Загрузка…</div>';
+  else if (deals.error) rows = `<div class="warning">Ошибка: ${esc(deals.error)}</div>`;
+  else if (!deals.list.length) rows = '<div class="empty">Пока нет сохранённых сделок.<br>Посчитайте сделку в калькуляторе и нажмите «Сохранить сделку».</div>';
+  else rows = deals.list.map(d => {
+    const sym = (CUR[d.currency] || CUR.USD).sym;
+    const p = Number(d.net_profit) || 0;
+    const date = new Date(d.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const inp = d.inputs || {};
+    const confirming = deals.confirmDelete === d.id;
+    return `
+      <div class="deal-row">
+        <div class="deal-main" data-open="${d.id}">
+          <div class="deal-title">${esc(d.title)}</div>
+          <div class="deal-meta">${date}${inp.crop ? ' · ' + esc(inp.crop) : ''} · ${fmt(inp.volume || 0)} т · ${d.currency}</div>
+        </div>
+        <div class="deal-nums" data-open="${d.id}">
+          <div class="deal-profit" style="color:${p > 0 ? '#00d4aa' : '#ff6666'}">${p > 0 ? '+' : ''}${sym}${fmt(p)}</div>
+          <div class="deal-meta">ROI ${fmtPct(Number(d.roi) || 0)}%</div>
+        </div>
+        ${confirming
+          ? `<button class="del-btn yes" data-del-yes="${d.id}">Удалить</button><button class="del-btn" data-del-no="1">Отмена</button>`
+          : `<button class="del-btn" data-del="${d.id}" title="Удалить">✕</button>`}
+      </div>`;
+  }).join('');
+
+  const total = deals.list.length;
+  return `
+    <div class="card">
+      <div class="section-title"><span>📋 Мои сделки${total ? ' · ' + total : ''}</span><div class="line"></div></div>
+      ${rows}
+      <button class="primary-btn" id="goNewDeal" style="margin-top:14px">＋ Новая сделка</button>
+    </div>
+  `;
+}
+
+function loginView(note) {
+  if (auth.emailSent) {
+    return `
+      <div class="card">
+        <div class="section-title"><span>📧 Проверьте почту</span><div class="line"></div></div>
+        <p class="text">Мы отправили ссылку для входа на <b>${esc(auth.emailSent)}</b>. Откройте письмо на этом устройстве и нажмите ссылку — вы вернётесь сюда уже вошедшими.</p>
+        <p class="hint">Письма нет? Проверьте «Спам». Повторно отправить можно через минуту.</p>
+        <button class="ghost-btn" id="emailAgain">Ввести другой адрес</button>
+      </div>`;
+  }
+  return `
+    <div class="card">
+      <div class="section-title"><span>🔐 Вход</span><div class="line"></div></div>
+      ${note ? `<p class="text">${esc(note)}</p>` : ''}
+      <button class="google-btn" id="googleLogin">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+        Войти через Google
+      </button>
+      <div class="or"><span>или по почте</span></div>
+      <div class="field"><label>Email</label><div class="field-input"><input type="email" id="loginEmail" placeholder="you@example.com" autocomplete="email" /></div></div>
+      <button class="primary-btn" id="emailLogin" ${auth.busy ? 'disabled' : ''}>${auth.busy ? 'Отправляем…' : '📧 Получить ссылку для входа'}</button>
+      ${auth.error ? `<div class="warning">${esc(auth.error)}</div>` : ''}
+      <p class="hint" style="margin-top:10px">Если войти через Google и по почте с одним и тем же адресом, это будет один аккаунт с одними и теми же сделками.</p>
+    </div>`;
+}
+
+function profileView() {
+  const u = auth.user;
+  const ids = (u.identities || []);
+  const names = { google: 'Google', email: 'Почта (email)' };
+  const icons = { google: '🟢', email: '📧' };
+  const rows = ids.map(i => {
+    const em = (i.identity_data && i.identity_data.email) || u.email || '';
+    const when = i.last_sign_in_at ? new Date(i.last_sign_in_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+    return `<div class="pl-row"><span class="label">${icons[i.provider] || '🔑'} ${names[i.provider] || esc(i.provider)}<br><small>${esc(em)}</small></span><span class="amt" style="font-size:11px;color:#8a9bb0">вход: ${when}</span></div>`;
+  }).join('');
+  // последний способ входа = привязка с самым свежим last_sign_in_at
+  const lastProvider = ids.slice().sort((a, b) => new Date(b.last_sign_in_at || 0) - new Date(a.last_sign_in_at || 0))[0]?.provider || '';
+  return `
+    <div class="card">
+      <div class="section-title"><span>👤 Профиль</span><div class="line"></div></div>
+      <div class="pl-row"><span class="label">Email</span><span class="amt">${esc(u.email)}</span></div>
+      <div class="pl-row"><span class="label">ID аккаунта</span><span class="amt" style="font-size:10.5px">${esc(u.id)}</span></div>
+      <div class="pl-row"><span class="label">Аккаунт создан</span><span class="amt" style="font-size:11px">${new Date(u.created_at).toLocaleString('ru-RU')}</span></div>
+      <div class="section-title" style="margin-top:18px"><span>🔑 Способы входа в этот аккаунт · ${ids.length}</span><div class="line"></div></div>
+      ${rows || '<div class="empty">—</div>'}
+      <p class="hint" style="margin-top:10px">Сейчас вы вошли через: <b>${esc(names[lastProvider] || lastProvider || '—')}</b></p>
+      <button class="ghost-btn" id="logout" style="margin-top:12px">Выйти</button>
+    </div>`;
+}
+
+async function initAuth() {
+  if (!sb) { render(); return; }
+  const { data } = await sb.auth.getSession();
+  auth.user = data.session ? data.session.user : null;
+  if (auth.user && /access_token|code=/.test(location.href)) {
+    history.replaceState(null, '', location.pathname);
+    state.view = 'profile';
+    showToast('Вы вошли');
+  }
+  render();
+  sb.auth.onAuthStateChange(async (event, session) => {
+    const prev = auth.user && auth.user.id;
+    auth.user = session ? session.user : null;
+    if (event === 'SIGNED_IN' && auth.user) {
+      // свежие данные пользователя, чтобы видеть все привязанные способы входа
+      const { data: u } = await sb.auth.getUser();
+      if (u && u.user) auth.user = u.user;
+      auth.emailSent = '';
+      if (prev !== auth.user.id) { deals.loaded = false; if (state.view === 'login') state.view = 'profile'; }
+    }
+    renderKeepFocus();
+  });
 }
 
 const NUM_FIELDS = ['volume', 'buyPrice', 'sellPrice', 'logistics', 'storageFixed', 'storageRate', 'storageTerm', 'lab', 'credit', 'creditRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
@@ -494,6 +796,29 @@ function attachListeners() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', (e) => { state[id] = Number(e.target.value) || 0; renderKeepFocus(); });
   });
+  document.querySelectorAll('[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => { state.view = btn.dataset.view; if (state.view === 'deals') deals.loaded = false; render(); window.scrollTo(0, 0); });
+  });
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+  on('googleLogin', signInGoogle);
+  on('emailLogin', () => signInEmail((document.getElementById('loginEmail') || {}).value));
+  const le = document.getElementById('loginEmail');
+  if (le) le.addEventListener('keydown', (e) => { if (e.key === 'Enter') signInEmail(le.value); });
+  on('emailAgain', () => { auth.emailSent = ''; render(); });
+  on('logout', signOut);
+  on('saveDeal', () => saveDeal(false));
+  on('saveDealNew', () => saveDeal(true));
+  on('newDeal', newDeal);
+  on('goNewDeal', () => { newDeal(); state.view = 'calc'; render(); });
+  document.querySelectorAll('[data-open]').forEach(el => el.addEventListener('click', () => openDeal(el.dataset.open)));
+  document.querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', () => { deals.confirmDelete = el.dataset.del; render(); }));
+  document.querySelectorAll('[data-del-yes]').forEach(el => el.addEventListener('click', () => deleteDeal(el.dataset.delYes)));
+  document.querySelectorAll('[data-del-no]').forEach(el => el.addEventListener('click', () => { deals.confirmDelete = null; render(); }));
+  ['dealTitle', 'dealCrop'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', (e) => { state[id] = e.target.value; });
+  });
+
   const mr = document.getElementById('manualRate');
   if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = Number(e.target.value) || 0; renderKeepFocus(); });
 }
@@ -515,6 +840,7 @@ function renderKeepFocus() {
 
 render();
 loadRates();
+initAuth();
 
 if ('serviceWorker' in navigator) {
   try {
