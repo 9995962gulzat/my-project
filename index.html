@@ -544,6 +544,9 @@ function render() {
 const SUPABASE_URL = 'https://ytmrtligzkrtexxxaomx.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_4zmGXK4KJMRRbYZkXTLXjA_R3aaoWVM'; // публичный ключ; данные защищены правилами RLS
 
+// запоминаем до создания клиента: Supabase сам очищает адрес после входа
+const CAME_FROM_AUTH = /access_token|[?&]code=|error_description/.test(location.href);
+
 const sb = (window.supabase && window.supabase.createClient)
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   : null;
@@ -757,10 +760,15 @@ async function initAuth() {
   if (!sb) { render(); return; }
   const { data } = await sb.auth.getSession();
   auth.user = data.session ? data.session.user : null;
-  if (auth.user && /access_token|code=/.test(location.href)) {
+  if (auth.user) {
+    // свежие данные с сервера: список всех привязанных способов входа
+    const { data: u } = await sb.auth.getUser();
+    if (u && u.user) auth.user = u.user;
+  }
+  if (CAME_FROM_AUTH) {
     history.replaceState(null, '', location.pathname);
-    state.view = 'profile';
-    showToast('Вы вошли');
+    if (auth.user) { state.view = 'profile'; showToast('Вы вошли'); }
+    else if (/error_description/.test(location.href)) showToast('Вход не удался', 'err');
   }
   render();
   sb.auth.onAuthStateChange(async (event, session) => {
