@@ -192,8 +192,6 @@
   .cal-table th:first-child, .cal-table td:first-child { text-align: left; position: sticky; left: 0; background: #0a1828; }
   .cal-table td.wk { color: #e8f4ff; }
   .nav button { line-height: 1.25; }
-  .cal-table tr.flash td { animation: wkflash 1.6s ease-out; }
-  @keyframes wkflash { 0%, 40% { background: #1e3a5f; } 100% { background: transparent; } }
   .heavy { background: #0c2a1f; border-color: #1d5c42; }
   .heavy-lbl { font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 2px; text-transform: uppercase; color: #5fd497; }
   .heavy-big { font-size: 30px; font-weight: 700; font-family: 'DM Mono', monospace; margin-top: 6px; }
@@ -214,6 +212,21 @@
   .cal-lim span { color: #ff9b9b; }
   .cal-axis { display: grid; grid-template-columns: repeat(var(--n), minmax(28px, 1fr)); gap: 6px; margin-top: 6px; font-size: 9px; font-family: 'DM Mono', monospace; color: #8fb8a4; text-align: center; }
   .cal-axis span { white-space: nowrap; overflow: visible; }
+  .cal-bar.sel { background: #123b2b; box-shadow: inset 0 0 0 1px #b8f5d0; }
+  .wk-row { cursor: pointer; }
+  .wk-row:hover td { background: #0f2540; }
+  .wk-row.sel td { background: #16304f; }
+  .week-detail { border-color: #3b9eff; }
+  .wd-head { font-size: 14px; color: #e8f4ff; font-weight: 600; margin-bottom: 12px; line-height: 1.4; }
+  .wd-table tr.worst td { font-weight: 700; box-shadow: inset 0 1px 0 #f0b42966, inset 0 -1px 0 #f0b42966; }
+  .wd-table tr.worst td:first-child { color: #f0b429; }
+  .wd-table tr.crit-day td { background: #2a1214; }
+  .wd-table td.crit-cell { text-align: left; color: #ff9b9b; font-family: 'DM Sans', sans-serif; white-space: normal; min-width: 180px; }
+  .crit { color: #ff9b9b; font-weight: 600; }
+  .help { border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 12px; line-height: 1.5; color: #e8dcc0; background: #2a2210; border: 1px solid #6b5210; }
+  .help.over { background: #2a1010; border-color: #6b2020; color: #f0d0d0; }
+  .help ul { margin: 8px 0 0; padding-left: 18px; }
+  .help li { margin-bottom: 4px; }
   .pl-row .label small { color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; }
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 50; padding: 11px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; box-shadow: 0 6px 24px #0008; }
   .toast.ok { background: #0a2a1a; border: 1px solid #00a86b; color: #8affd0; }
@@ -750,6 +763,7 @@ const cal = {
   updatedAt: null,           // calendar_settings.updated_at
   saveState: null,           // null — ещё не сохраняли | 'saving' | 'saved' | 'error'
   saveSeq: 0,
+  sel: null,                 // начало выбранной недели (разбивка открыта)
 };
 
 function todayIso() {
@@ -893,7 +907,7 @@ function heavyWeekHtml(res, limit, rateNote) {
   const bars = W.map(w => {
     const top = y(Math.max(w.endBal, 0)), bottom = 100 - y(Math.min(w.endBal, 0));
     const [label, color] = CAL_STATUS[w.status];
-    return `<button class="cal-bar" data-week="${w.start}" title="${weekLabel(w)} · ${fmtMln(w.endBal)} · ${label}" aria-label="Неделя ${weekLabel(w)}, остаток ${fmtMln(w.endBal)}, ${label}"><i style="top:${top}%;bottom:${bottom}%;background:${color}"></i></button>`;
+    return `<button class="cal-bar${cal.sel === w.start ? ' sel' : ''}" data-week="${w.start}" title="${weekLabel(w)} · ${fmtMln(w.endBal)} · ${label}" aria-label="Неделя ${weekLabel(w)}, остаток ${fmtMln(w.endBal)}, ${label}"><i style="top:${top}%;bottom:${bottom}%;background:${color}"></i></button>`;
   }).join('');
   const axis = W.map(w => `<span>${ddmm(w.start)}</span>`).join('');
   const n = W.length;
@@ -905,7 +919,7 @@ function heavyWeekHtml(res, limit, rateNote) {
       <div class="heavy-sub">${weekLabel(heavy)} · <b style="color:${hColor}">${hLabel}</b></div>
       <div class="chips"><span class="chip">Недель в минусе: ${neg}</span><span class="chip${over ? ' bad' : ''}">За лимитом: ${over}</span></div>
       <div class="heavy-note">ⓘ Учтены только платежи по сделкам. Расходы вне сделок — зарплаты, налоги, аренда — не учитываются: реальный остаток будет ниже.</div>
-      <button class="del-btn heavy-btn" data-week="${heavy.start}">Платежи этой недели</button>
+      <button class="del-btn heavy-btn" data-week-open="${heavy.start}">Платежи этой недели</button>
       ${rateNote ? `<div class="heavy-note">Курс НБ РК${fx.date ? ' на ' + esc(fx.date) : ''}: ${rateNote}</div>` : ''}
 
       <div class="cal-chart-scroll">
@@ -922,12 +936,119 @@ function heavyWeekHtml(res, limit, rateNote) {
     </div>`;
 }
 
-// Пока нет разбивки недели (шаг 7): прокрутка к строке недели в таблице
-function scrollToWeek(start) {
-  const row = document.getElementById('wk-' + start);
-  if (!row) return;
-  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+// Выбор недели: столбик и строка таблицы — открыть / закрыть; «Платежи этой недели» — открыть с прокруткой
+function toggleWeek(start) {
+  cal.sel = cal.sel === start ? null : start;
+  render();
+}
+function openWeek(start) {
+  cal.sel = start;
+  render();
+  const el = document.getElementById('weekDetail');
+  if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+const WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+const lcFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+
+// Критичные оплаты недели (5.5): по худшему дню. Возвращает { threshold, crit: Set(платежей), worst: [дни] }
+function weekCritical(w, limit) {
+  const minBal = Math.min(...w.days.map(d => d.bal));
+  const worst = w.days.filter(d => d.bal === minBal);
+  const st = worst[0].status;
+  const out = { worst, crit: new Set(), threshold: null, over: st === 'over' };
+  if (st === 'over') return out; // неделя уже за порогом — критичных нет, есть подсказка
+  out.threshold = st === 'plus' ? 0 : -limit;
+  w.days.forEach((d, i) => {
+    for (const p of d.pays) {
+      if (p.kzt <= 0) continue; // критичным бывает только поступление от покупателя
+      if (w.days.slice(i).some(x => x.bal - p.kzt < out.threshold)) out.crit.add(p);
+    }
+  });
+  return out;
+}
+
+// Подсказка «что можно сделать» (5.6) — если остаток хоть в один день недели ниже нуля
+function weekHelpHtml(w, weeks, limit) {
+  const min = w.days.reduce((m, d) => d.bal < m.bal ? d : m, w.days[0]);
+  if (min.bal >= 0) return '';
+  const over = min.bal < -limit;
+  const gap = over ? -min.bal - limit : -min.bal;
+  const g = fmtMln(gap).replace('+', '');
+  const idx = weeks.indexOf(w);
+  const next = weeks.slice(idx + 1).find(x => x.inc > 0);
+  const repay = w.endBal > min.bal ? ', погашение с поступлений этой же недели'
+    : next ? `, погашение с поступлений недели ${weekLabel(next)}` : '';
+  return `
+    <div class="help ${over ? 'over' : 'cr'}">
+      <b>${over ? `Неделя за лимитом на ${g} — что можно сделать` : `Неделя в кредите на ${g} — если не хотите брать кредит`}</b>
+      <ul>
+        <li><b>Кредит или транш:</b> ${over ? `доп. транш или временное увеличение лимита минимум на ${g}` : `выбрать ${g} из кредитной линии`}${repay}.</li>
+        <li><b>Сдвиг поставки:</b> перенести оплату поставщику на неделю после ближайшего поступления — нажмите «Открыть» у сделки ниже и смените дату.</li>
+        <li><b>Ранняя оплата:</b> договориться с покупателем о предоплате или более ранней оплате, можно со скидкой.</li>
+        <li><b>Пауза в новых сделках:</b> не подтверждать сделки с оплатой поставщику до ${ddmm(w.end)}, пока неделя не выйдет из ${over ? 'зоны за лимитом' : 'минуса'}.</li>
+      </ul>
+    </div>`;
+}
+
+// Разбивка недели по дням (ФТ-16)
+function weekDetailHtml(res, limit) {
+  const w = res.weeks.find(x => x.start === cal.sel);
+  if (!w) return '';
+  const [label, color] = CAL_STATUS[w.status];
+  const head = `<div class="wd-head">Неделя ${weekLabel(w)} · остаток ${fmtMln(w.endBal).replace('+', '')} · <b style="color:${color}">${label}</b></div>`;
+  const close = '<button class="del-btn" id="weekClose">Закрыть</button>';
+  if (!w.pays.length) return `<div class="card week-detail" id="weekDetail">${head}<div class="empty">Платежей на этой неделе нет</div><div class="deal-actions">${close}</div></div>`;
+
+  const c = weekCritical(w, limit);
+  const critText = c.threshold === 0 ? 'уйдёт в минус' : 'выйдет за лимит';
+  const critLine = (p) => `⚠ ${esc(p.deal.title)}: ${esc(lcFirst(p.label))} ${fmtMln(p.kzt).replace(' ₸', '')}`;
+  const dayRows = w.days.map((d, i) => {
+    const [dl, dc] = CAL_STATUS[d.status];
+    const crit = d.pays.filter(p => c.crit.has(p));
+    const cls = [c.worst.includes(d) ? 'worst' : '', crit.length ? 'crit-day' : ''].filter(Boolean).join(' ');
+    return `<tr class="${cls}">
+      <td>${WEEKDAYS[i]} ${ddmm(d.date)}</td>
+      <td style="color:#00d4aa">${d.inc ? '+' + fmtMlnPlain(d.inc) : '—'}</td>
+      <td style="color:#ff6b6b">${d.exp ? fmtMlnPlain(d.exp) : '—'}</td>
+      <td style="font-weight:700">${fmtMlnPlain(d.bal)}</td>
+      <td style="color:${dc}">${dl}</td>
+      <td class="crit-cell">${crit.length ? crit.map(critLine).join('<br>') : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  const pays = w.pays.map(p => {
+    const cur = p.deal.currency || 'USD';
+    return `<div class="pay-row">
+      <div class="pay-date">${ddmm(p.date)}</div>
+      <div class="pay-lbl">${esc(p.deal.title)} — ${esc(lcFirst(p.label))}${c.crit.has(p) ? `<span class="crit"> · критичная оплата: без неё неделя ${critText}</span>` : ''}<small>${cur} · курс ${fmt2(fx.rates[cur] || 0)} ₸</small></div>
+      <div class="pay-amt" style="color:${p.kzt > 0 ? '#00d4aa' : '#ff6b6b'}">${fmtMln(p.kzt)}</div>
+    </div>`;
+  }).join('');
+
+  const dealIds = [...new Set(w.pays.map(p => p.deal.id))];
+  const openBtns = dealIds.map(id => {
+    const d = deals.list.find(x => x.id === id);
+    return `<button class="del-btn" data-cal-open="${id}">Открыть «${esc(d ? d.title : '')}»</button>`;
+  }).join('');
+
+  return `
+    <div class="card week-detail" id="weekDetail">
+      ${head}
+      ${weekHelpHtml(w, res.weeks, limit)}
+      <div class="cal-scroll">
+        <table class="cal-table wd-table">
+          <thead><tr><th>День</th><th>Приход</th><th>Расход</th><th>Остаток на конец дня</th><th>Статус</th><th style="text-align:left">Критичная оплата</th></tr></thead>
+          <tbody>${dayRows}</tbody>
+        </table>
+      </div>
+      <div class="hint" style="margin-top:8px">${c.crit.size
+        ? `⚠ Критичная — оплата покупателя, без которой неделя ${critText}. Её задержку стоит контролировать в первую очередь.`
+        : 'Критичных оплат на этой неделе нет.'} Выделен худший день недели — с самым низким остатком.</div>
+      <div class="section-title" style="margin-top:16px"><span>Платежи недели</span><div class="line"></div></div>
+      ${pays}
+      <div class="deal-actions" style="margin-top:12px">${openBtns}${close}</div>
+    </div>`;
 }
 
 function calendarView() {
@@ -981,7 +1102,7 @@ function calendarView() {
   const cell = (v, sign) => v ? (sign && v > 0 ? '+' : '') + fmtMlnPlain(v) : '—';
   const rows = res.weeks.map(w => {
     const [label, color] = CAL_STATUS[w.status];
-    return `<tr id="wk-${w.start}">
+    return `<tr id="wk-${w.start}" class="wk-row${cal.sel === w.start ? ' sel' : ''}" data-week="${w.start}">
       <td class="wk">${weekLabel(w)}</td>
       <td style="color:#00d4aa">${cell(w.inc, true)}</td>
       <td style="color:#ff6b6b">${cell(w.exp)}</td>
@@ -998,6 +1119,7 @@ function calendarView() {
   return settings + `
     ${res.noRate.length ? `<div class="warning" style="margin-bottom:16px">Нет курса НБ РК для ${res.noRate.join(', ')} — сделки в этой валюте в календарь не вошли.</div>` : ''}
     ${heavyWeekHtml(res, limit, rateNote)}
+    ${weekDetailHtml(res, limit)}
     <div class="card">
       <div class="section-title"><span>📅 По неделям · млн ₸</span><div class="line"></div></div>
       <div class="cal-scroll">
@@ -1438,6 +1560,7 @@ function attachListeners() {
     btn.addEventListener('click', () => {
       state.view = btn.dataset.view;
       if (state.view === 'deals') deals.loaded = false;
+      if (state.view === 'calc') cal.sel = null; // 7.1: выбранная неделя сбрасывается
       if (state.view === 'calendar' && cal.status !== 'loading') cal.status = 'idle'; // при каждом открытии — свежие сделки и курс
       render(); window.scrollTo(0, 0);
     });
@@ -1492,7 +1615,10 @@ function attachListeners() {
   });
   bindDateInput('calDate', (v) => { cal.s.date = v; }, saveCalSettings);
   on('calRetry', loadCalendar);
-  document.querySelectorAll('[data-week]').forEach(el => el.addEventListener('click', () => scrollToWeek(el.dataset.week)));
+  document.querySelectorAll('[data-week]').forEach(el => el.addEventListener('click', () => toggleWeek(el.dataset.week)));
+  document.querySelectorAll('[data-week-open]').forEach(el => el.addEventListener('click', () => openWeek(el.dataset.weekOpen)));
+  on('weekClose', () => { cal.sel = null; render(); });
+  document.querySelectorAll('[data-cal-open]').forEach(el => el.addEventListener('click', () => openDealDates(el.dataset.calOpen, 'calendar')));
   on('ddSave', ddSave);
   on('ddCancel', () => ddTryLeave(dd.from));
   on('ddCalc', () => ddTryLeave('calc'));
