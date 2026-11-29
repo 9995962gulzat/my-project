@@ -192,6 +192,28 @@
   .cal-table th:first-child, .cal-table td:first-child { text-align: left; position: sticky; left: 0; background: #0a1828; }
   .cal-table td.wk { color: #e8f4ff; }
   .nav button { line-height: 1.25; }
+  .cal-table tr.flash td { animation: wkflash 1.6s ease-out; }
+  @keyframes wkflash { 0%, 40% { background: #1e3a5f; } 100% { background: transparent; } }
+  .heavy { background: #0c2a1f; border-color: #1d5c42; }
+  .heavy-lbl { font-size: 10px; font-family: 'DM Mono', monospace; letter-spacing: 2px; text-transform: uppercase; color: #5fd497; }
+  .heavy-big { font-size: 30px; font-weight: 700; font-family: 'DM Mono', monospace; margin-top: 6px; }
+  .heavy-sub { font-size: 13px; color: #c8e8d8; margin-top: 2px; }
+  .heavy-note { font-size: 11.5px; color: #8fb8a4; margin-top: 10px; line-height: 1.5; }
+  .heavy-btn { margin-top: 12px; border-color: #2f7a58; color: #b8f5d0; padding: 7px 12px; font-size: 12px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { background: #123b2b; color: #b8f5d0; border-radius: 999px; padding: 4px 12px; font-size: 12px; }
+  .chip.bad { background: #3b1414; color: #ff9b9b; }
+  .cal-chart-scroll { overflow-x: auto; margin: 16px -4px 0; padding: 22px 4px 0; }
+  .cal-cols { display: grid; grid-template-columns: repeat(var(--n), minmax(28px, 1fr)); gap: 6px; height: 180px; position: relative; }
+  .cal-bar { position: relative; background: none; border: 0; padding: 0; border-radius: 5px; cursor: pointer; }
+  .cal-bar:hover, .cal-bar:focus-visible { background: #123b2b; outline: none; }
+  .cal-bar i { position: absolute; left: 15%; right: 15%; border-radius: 3px; }
+  .cal-zero, .cal-lim { position: absolute; left: 0; right: 0; border-top: 1px solid #c8e8d8; pointer-events: none; }
+  .cal-lim { border-top: 1px dashed #ff6b6b; }
+  .cal-zero span, .cal-lim span { position: absolute; right: 0; top: -17px; font-size: 10.5px; font-family: 'DM Mono', monospace; color: #8fb8a4; background: #0c2a1f; padding: 0 4px; }
+  .cal-lim span { color: #ff9b9b; }
+  .cal-axis { display: grid; grid-template-columns: repeat(var(--n), minmax(28px, 1fr)); gap: 6px; margin-top: 6px; font-size: 9px; font-family: 'DM Mono', monospace; color: #8fb8a4; text-align: center; }
+  .cal-axis span { white-space: nowrap; overflow: visible; }
   .pl-row .label small { color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; }
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 50; padding: 11px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; box-shadow: 0 6px 24px #0008; }
   .toast.ok { background: #0a2a1a; border: 1px solid #00a86b; color: #8affd0; }
@@ -854,6 +876,60 @@ function fmtMlnPlain(v) { // для таблицы: «−25,2», без «млн
 }
 const weekLabel = (w) => `${ddmm(w.start)}–${ddmm(w.end)}`;
 
+// Самая тяжёлая неделя (ФТ-13) и график остатка по неделям (ФТ-14)
+function heavyWeekHtml(res, limit, rateNote) {
+  const W = res.weeks;
+  const heavy = W.reduce((m, w) => w.endBal < m.endBal ? w : m, W[0]); // при равенстве — более ранняя
+  const neg = W.filter(w => w.status !== 'plus').length;
+  const over = W.filter(w => w.status === 'over').length;
+  const [hLabel, hColor] = CAL_STATUS[heavy.status];
+
+  // шкала: от максимума (не ниже 0) до минимума (не выше −1,1 лимита, чтобы линия лимита была видна)
+  const vals = W.map(w => w.endBal);
+  const hi = Math.max(0, ...vals);
+  const lo = Math.min(limit > 0 ? -limit * 1.1 : 0, ...vals);
+  const span = (hi - lo) || 1;
+  const y = (v) => (hi - v) / span * 100; // % от верха
+  const bars = W.map(w => {
+    const top = y(Math.max(w.endBal, 0)), bottom = 100 - y(Math.min(w.endBal, 0));
+    const [label, color] = CAL_STATUS[w.status];
+    return `<button class="cal-bar" data-week="${w.start}" title="${weekLabel(w)} · ${fmtMln(w.endBal)} · ${label}" aria-label="Неделя ${weekLabel(w)}, остаток ${fmtMln(w.endBal)}, ${label}"><i style="top:${top}%;bottom:${bottom}%;background:${color}"></i></button>`;
+  }).join('');
+  const axis = W.map(w => `<span>${ddmm(w.start)}</span>`).join('');
+  const n = W.length;
+
+  return `
+    <div class="card heavy">
+      <div class="heavy-lbl">Самая тяжёлая неделя</div>
+      <div class="heavy-big" style="color:${heavy.endBal < 0 ? hColor : '#b8f5d0'}">≈ ${fmtMln(heavy.endBal).replace('+', '')}</div>
+      <div class="heavy-sub">${weekLabel(heavy)} · <b style="color:${hColor}">${hLabel}</b></div>
+      <div class="chips"><span class="chip">Недель в минусе: ${neg}</span><span class="chip${over ? ' bad' : ''}">За лимитом: ${over}</span></div>
+      <div class="heavy-note">ⓘ Учтены только платежи по сделкам. Расходы вне сделок — зарплаты, налоги, аренда — не учитываются: реальный остаток будет ниже.</div>
+      <button class="del-btn heavy-btn" data-week="${heavy.start}">Платежи этой недели</button>
+      ${rateNote ? `<div class="heavy-note">Курс НБ РК${fx.date ? ' на ' + esc(fx.date) : ''}: ${rateNote}</div>` : ''}
+
+      <div class="cal-chart-scroll">
+        <div class="cal-chart" style="--n:${n};min-width:${n * 34}px">
+          <div class="cal-cols">
+            ${bars}
+            <div class="cal-zero" style="top:${y(0)}%"><span>0</span></div>
+            ${limit > 0 ? `<div class="cal-lim" style="top:${y(-limit)}%"><span>лимит ${fmtMln(-limit)}</span></div>` : ''}
+          </div>
+          <div class="cal-axis">${axis}</div>
+        </div>
+      </div>
+      <div class="heavy-note">Остаток на конец недели по подтверждённым сделкам. Зелёный — в плюсе, янтарный — в кредите, красный — за лимитом.</div>
+    </div>`;
+}
+
+// Пока нет разбивки недели (шаг 7): прокрутка к строке недели в таблице
+function scrollToWeek(start) {
+  const row = document.getElementById('wk-' + start);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+}
+
 function calendarView() {
   if (cal.status === 'idle') setTimeout(loadCalendar, 0);
   const s = cal.s;
@@ -905,7 +981,7 @@ function calendarView() {
   const cell = (v, sign) => v ? (sign && v > 0 ? '+' : '') + fmtMlnPlain(v) : '—';
   const rows = res.weeks.map(w => {
     const [label, color] = CAL_STATUS[w.status];
-    return `<tr>
+    return `<tr id="wk-${w.start}">
       <td class="wk">${weekLabel(w)}</td>
       <td style="color:#00d4aa">${cell(w.inc, true)}</td>
       <td style="color:#ff6b6b">${cell(w.exp)}</td>
@@ -921,6 +997,7 @@ function calendarView() {
 
   return settings + `
     ${res.noRate.length ? `<div class="warning" style="margin-bottom:16px">Нет курса НБ РК для ${res.noRate.join(', ')} — сделки в этой валюте в календарь не вошли.</div>` : ''}
+    ${heavyWeekHtml(res, limit, rateNote)}
     <div class="card">
       <div class="section-title"><span>📅 По неделям · млн ₸</span><div class="line"></div></div>
       <div class="cal-scroll">
@@ -1415,6 +1492,7 @@ function attachListeners() {
   });
   bindDateInput('calDate', (v) => { cal.s.date = v; }, saveCalSettings);
   on('calRetry', loadCalendar);
+  document.querySelectorAll('[data-week]').forEach(el => el.addEventListener('click', () => scrollToWeek(el.dataset.week)));
   on('ddSave', ddSave);
   on('ddCancel', () => ddTryLeave(dd.from));
   on('ddCalc', () => ddTryLeave('calc'));
