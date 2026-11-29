@@ -227,6 +227,17 @@
   .help.over { background: #2a1010; border-color: #6b2020; color: #f0d0d0; }
   .help ul { margin: 8px 0 0; padding-left: 18px; }
   .help li { margin-bottom: 4px; }
+  .cd-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 0; border-bottom: 1px solid #0f2540; }
+  .cd-main { flex: 1; min-width: 0; font-size: 13px; color: #e8f4ff; }
+  .cd-meta { font-size: 11px; color: #8a9bb0; margin-top: 3px; line-height: 1.4; }
+  .cd-st { display: inline-block; font-size: 10.5px; border-radius: 999px; padding: 1px 8px; margin-left: 4px; }
+  .cd-st.ok { background: #0f3a2a; color: #5fd497; }
+  .cd-st.wait { background: #2a2210; color: #f0b429; }
+  .cd-delay { color: #ff9b6b; }
+  .warn-inline { color: #f0b429; }
+  .fx-risk { font-size: 11px; margin-top: 4px; }
+  .fx-risk.down { color: #ff6b6b; }
+  .fx-risk.up { color: #8ab4ff; }
   .pl-row .label small { color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; }
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 50; padding: 11px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; box-shadow: 0 6px 24px #0008; }
   .toast.ok { background: #0a2a1a; border: 1px solid #00a86b; color: #8affd0; }
@@ -1130,6 +1141,50 @@ function calendarView() {
       </div>
       <div class="hint" style="margin-top:10px">Модель кредита упрощена: линия выбирается ровно на сумму минуса и сразу гасится из поступлений. Проценты и комиссии не считаются.</div>
       <div class="hint">Будущие поступления — по курсу НБ РК на сегодня${fx.date ? ` (${esc(fx.date)})` : ''}${rateNote ? ': ' + rateNote : ''}. Лаборатория, проценты и расходы вне сделок не входят.</div>
+    </div>
+    ${calDealsHtml()}`;
+}
+
+// Курсовой риск (5.7): сноска, если курс валюты сделки с первого сохранения изменился на 2% и больше
+function fxRiskHtml(d) {
+  const cur = d.currency || 'USD';
+  const k = fx.rates[cur], base = Number(d.fx_rate);
+  if (!k || !base) return '';
+  const ch = (k - base) / base * 100;
+  if (Math.abs(ch) < 2) return '';
+  const pct = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Math.abs(ch));
+  return ch <= -2
+    ? `<div class="fx-risk down">* ${cur} подешевел к тенге на ${pct}% с момента сохранения</div>`
+    : `<div class="fx-risk up">* ${cur} подорожал к тенге на ${pct}% с момента сохранения</div>`;
+}
+
+// Блок «Сделки в расчёте» (ФТ-17); галочки «Учитывать» нет (ФТ-20)
+function calDealsHtml() {
+  const list = deals.list.slice().sort((a, b) => (!!b.confirmed_at) - (!!a.confirmed_at));
+  const rows = list.map(d => {
+    const inp = d.inputs || {};
+    const conf = !!d.confirmed_at;
+    const delay = normDelay(d.payment_delay_days);
+    const terms = d.buyer_terms === 'prepay_scans'
+      ? `Предоплата ${d.prepay_pct != null ? Number(d.prepay_pct) : '?'}% + остаток по сканам`
+      : '100% через 7 дней после получения';
+    const noDate = conf && !d.supply_date;
+    return `
+      <div class="cd-row">
+        <div class="cd-main">
+          <div><b>${esc(d.title)}</b> <span class="cd-st ${conf ? 'ok' : 'wait'}">${conf ? 'Подтверждено финансистом' : 'Ждёт подтверждения'}</span></div>
+          <div class="cd-meta">${fmt(inp.volume || 0)} т · ${d.supply_date ? 'поставка ' + ddmmyyyy(d.supply_date) : `<span class="warn-inline">нет даты поставки</span>`}${delay ? ` · <span class="cd-delay">задержка оплаты ${delay} дн.</span>` : ''}</div>
+          <div class="cd-meta">${terms} · ${DEST_NAMES[d.destination] || '<span class="warn-inline">направление не выбрано</span>'}</div>
+          ${fxRiskHtml(d)}
+        </div>
+        <button class="del-btn" data-cal-open="${d.id}">${noDate ? 'Указать дату' : 'Открыть'}</button>
+      </div>`;
+  }).join('');
+  return `
+    <div class="card">
+      <div class="section-title"><span>📋 Сделки в расчёте</span><div class="line"></div></div>
+      ${rows || '<div class="empty">Сделок пока нет</div>'}
+      <div class="hint" style="margin-top:10px">План по условиям сделок, не банковский факт. В календарь попадают только сделки, подтверждённые финансистом, с датой поставки и направлением (подтверждение — в «Мои сделки»). Порог «насколько уходить в кредит» решает финансист.</div>
     </div>`;
 }
 
