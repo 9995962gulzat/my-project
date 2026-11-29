@@ -185,6 +185,13 @@
   .pay-lbl small { display: block; font-size: 10.5px; color: #6a8aaa; font-family: 'DM Mono', monospace; margin-top: 2px; }
   .pay-amt { font-family: 'DM Mono', monospace; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
   .warn-text { color: #f0b429; margin-top: 8px; }
+  .cal-scroll { overflow-x: auto; margin: 0 -6px; padding: 0 6px; }
+  .cal-table { width: 100%; border-collapse: collapse; font-family: 'DM Mono', monospace; font-size: 11px; white-space: nowrap; }
+  .cal-table th { font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 10px; color: #6a8aaa; text-align: right; padding: 6px 6px; border-bottom: 1px solid #1e3a5f; white-space: normal; vertical-align: bottom; min-width: 52px; }
+  .cal-table td { text-align: right; padding: 8px 6px; border-bottom: 1px solid #0f2540; color: #c8d8e8; }
+  .cal-table th:first-child, .cal-table td:first-child { text-align: left; position: sticky; left: 0; background: #0a1828; }
+  .cal-table td.wk { color: #e8f4ff; }
+  .nav button { line-height: 1.25; }
   .pl-row .label small { color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; }
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 50; padding: 11px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; box-shadow: 0 6px 24px #0008; }
   .toast.ok { background: #0a2a1a; border: 1px solid #00a86b; color: #8affd0; }
@@ -494,6 +501,7 @@ function render() {
 
     <div class="nav">
       <button class="${state.view === 'calc' ? 'active' : ''}" data-view="calc">🧮 Калькулятор</button>
+      <button class="${state.view === 'calendar' ? 'active' : ''}" data-view="calendar">📅 Платёжный календарь</button>
       <button class="${state.view === 'deals' || state.view === 'dealDates' ? 'active' : ''}" data-view="deals">📋 Мои сделки</button>
       <button class="${state.view === 'profile' || state.view === 'login' ? 'active' : ''}" data-view="${auth.user ? 'profile' : 'login'}">👤 ${auth.user ? 'Профиль' : 'Вход'}</button>
     </div>
@@ -503,6 +511,7 @@ function render() {
   if (state.view !== 'calc') {
     let body = '';
     if (state.view === 'deals') body = auth.user ? dealsView() : loginView('Войдите, чтобы видеть сохранённые сделки');
+    else if (state.view === 'calendar') body = auth.user ? calendarView() : loginView('Войдите, чтобы видеть платёжный календарь');
     else if (state.view === 'dealDates') body = auth.user ? dealDatesView() : loginView('Войдите, чтобы видеть сохранённые сделки');
     else if (state.view === 'profile') body = auth.user ? profileView() : loginView();
     else body = auth.user ? profileView() : loginView();
@@ -631,6 +640,7 @@ async function signInEmail(email) {
 async function signOut() {
   if (sb) await sb.auth.signOut();
   deals.list = []; deals.loaded = false;
+  cal.status = 'idle'; cal.updatedAt = null; cal.saveState = null;
   state.view = 'login';
   render();
 }
@@ -708,6 +718,220 @@ async function deleteDeal(id) {
   deals.list = deals.list.filter(x => x.id !== id);
   if (state.editingId === id) { state.editingId = null; state.editingTitle = ''; state.editingCurrency = null; state.editingFxRate = null; }
   showToast('Сделка удалена');
+}
+
+// ── Платёжный календарь (ФТ-11, 12, 15, 19; спецификация 5.3–5.4) ──
+const cal = {
+  status: 'idle',            // 'idle' | 'loading' | 'ready' | 'error'
+  error: '',
+  s: { balanceRaw: '', date: '', limitRaw: '' }, // поля как введены
+  updatedAt: null,           // calendar_settings.updated_at
+  saveState: null,           // null — ещё не сохраняли | 'saving' | 'saved' | 'error'
+  saveSeq: 0,
+};
+
+function todayIso() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+function mondayOf(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 — вс
+  return addDays(iso, -((dow + 6) % 7));
+}
+const numOrNull = (raw) => { if (String(raw).trim() === '') return null; const n = Number(raw); return Number.isFinite(n) ? n : null; };
+const calDateErr = () => !cal.s.date ? 'Укажите дату остатка' : cal.s.date > todayIso() ? 'Дата остатка не может быть в будущем' : '';
+const calLimitErr = () => { const n = numOrNull(cal.s.limitRaw); return n != null && n < 0 ? 'Лимит не может быть меньше 0' : ''; };
+
+function calStatus(bal, limit) {
+  if (bal >= 0) return 'plus';
+  if (bal >= -limit) return 'credit';
+  return 'over';
+}
+const CAL_STATUS = { plus: ['В плюсе', '#00d4aa'], credit: ['В кредите', '#f0b429'], over: ['За лимитом', '#ff6b6b'] };
+
+// Сделки в календаре: подтверждены финансистом, есть дата поставки и направление (ФТ-3, ФТ-6, ФТ-7а)
+const inCalendar = (d) => !!(d.confirmed_at && d.supply_date && d.destination);
+
+// list — сделки, opening — остаток на начало, startIso — дата остатка, limit — лимит, rateOf(cur) — курс.
+function buildCalendar(list, opening, startIso, limit, rateOf) {
+  const included = list.filter(inCalendar);
+  const pays = [], noRate = new Set();
+  for (const d of included) {
+    const cur = d.currency || 'USD';
+    const k = rateOf(cur);
+    if (!k) { noRate.add(cur); continue; }
+    for (const p of dealPayments(d, k).payments) {
+      if (p.date >= startIso) pays.push(Object.assign({ deal: d }, p)); // раньше даты остатка — уже в остатке
+    }
+  }
+  const byDay = {};
+  for (const p of pays) (byDay[p.date] = byDay[p.date] || []).push(p);
+  const lastPay = pays.reduce((m, p) => p.date > m ? p.date : m, startIso);
+  const lastDay = addDays(mondayOf(lastPay), 6);
+  const weeks = [];
+  let bal = opening, prevDebt = Math.max(0, -opening);
+  for (let w = mondayOf(startIso); w <= lastDay; w = addDays(w, 7)) {
+    const week = { start: w, end: addDays(w, 6), inc: 0, exp: 0, days: [], pays: [] };
+    for (let i = 0; i < 7; i++) {
+      const date = addDays(w, i);
+      const dp = byDay[date] || [];
+      const inc = dp.filter(p => p.kzt > 0).reduce((s, p) => s + p.kzt, 0);
+      const exp = dp.filter(p => p.kzt < 0).reduce((s, p) => s + p.kzt, 0);
+      bal += inc + exp;
+      week.inc += inc; week.exp += exp;
+      week.days.push({ date, inc, exp, bal, status: calStatus(bal, limit), pays: dp });
+      week.pays.push(...dp);
+    }
+    week.endBal = bal;
+    week.debt = Math.max(0, -bal);
+    week.issue = Math.max(0, week.debt - prevDebt);
+    week.repay = Math.max(0, prevDebt - week.debt);
+    week.status = calStatus(bal, limit);
+    week.minDay = week.days.reduce((m, d) => d.bal < m.bal ? d : m, week.days[0]); // при равенстве — ранний
+    prevDebt = week.debt;
+    weeks.push(week);
+  }
+  return { included, weeks, noRate: [...noRate] };
+}
+
+async function loadCalendar() {
+  if (!sb || !auth.user) return;
+  cal.status = 'loading'; cal.error = ''; render();
+  loadRates(); // свежий курс при каждом открытии (ФТ-21); перерисует сам
+  try {
+    const [dr, sr] = await Promise.all([
+      sb.from('deals').select('*').order('created_at', { ascending: false }),
+      sb.from('calendar_settings').select('*').maybeSingle(),
+    ]);
+    const err = dr.error || sr.error;
+    if (err) throw err;
+    deals.list = dr.data || []; deals.loaded = true;
+    const s = sr.data;
+    cal.s = {
+      balanceRaw: s && s.opening_balance != null ? String(Number(s.opening_balance)) : '',
+      date: (s && s.balance_date) || todayIso(),
+      limitRaw: s && s.credit_limit != null ? String(Number(s.credit_limit)) : '',
+    };
+    cal.updatedAt = s ? s.updated_at : null;
+    cal.saveState = s ? 'saved' : null;
+    cal.status = 'ready';
+  } catch (e) {
+    cal.status = 'error'; cal.error = e.message || String(e);
+  }
+  render();
+}
+
+async function saveCalSettings() {
+  if (calDateErr() || calLimitErr()) { renderKeepFocus(); return; }
+  const seq = ++cal.saveSeq;
+  cal.saveState = 'saving'; renderKeepFocus();
+  const row = {
+    user_id: auth.user.id,
+    opening_balance: numOrNull(cal.s.balanceRaw),
+    balance_date: cal.s.date,
+    credit_limit: numOrNull(cal.s.limitRaw),
+    updated_at: new Date().toISOString(),
+  };
+  let data = null, error = null;
+  try {
+    ({ data, error } = await sb.from('calendar_settings').upsert(row, { onConflict: 'user_id' }).select().single());
+  } catch (e) { error = e; }
+  if (seq !== cal.saveSeq) return; // уже ушло более новое сохранение
+  if (error || !data) {
+    cal.saveState = 'error';
+    showToast('Не сохранилось, расчёт только на этом устройстве', 'err');
+    return;
+  }
+  cal.updatedAt = data.updated_at;
+  cal.saveState = 'saved';
+  renderKeepFocus();
+}
+
+function fmtMlnPlain(v) { // для таблицы: «−25,2», без «млн ₸»
+  const m = Math.round(Math.abs(v) / 1e5) / 10;
+  return (v < 0 ? '−' : '') + new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(m);
+}
+const weekLabel = (w) => `${ddmm(w.start)}–${ddmm(w.end)}`;
+
+function calendarView() {
+  if (cal.status === 'idle') setTimeout(loadCalendar, 0);
+  const s = cal.s;
+  const opening = numOrNull(s.balanceRaw) || 0;
+  const limit = Math.max(0, numOrNull(s.limitRaw) || 0);
+  const dateErr = calDateErr(), limitErr = calLimitErr();
+  const startIso = dateErr ? todayIso() : s.date;
+  const stale = !dateErr && s.date < addDays(todayIso(), -7);
+  const updated = cal.updatedAt ? new Date(cal.updatedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const saveNote = cal.saveState === 'saving' ? 'сохраняем…'
+    : cal.saveState === 'error' ? '<span style="color:#ff9b6b">не сохранено — расчёт только на этом устройстве</span>'
+    : updated ? `обновлено ${updated}` : 'ещё не сохранено';
+  const ready = cal.status === 'ready';
+
+  const settings = `
+    <div class="card">
+      <div class="section-title"><span>🏦 Остаток и кредитная линия</span><div class="line"></div></div>
+      <div class="row2">
+        <div class="field"><label>Остаток на начало, ₸</label>
+          <div class="field-input"><input type="number" inputmode="decimal" id="calBalance" value="${esc(s.balanceRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
+          <div class="hint">${s.balanceRaw.trim() === '' ? 'Введите остаток на начало — без него календарь показывает только движение по сделкам' : fmtMln(opening).replace('+', '')}</div></div>
+        <div class="field"><label>на дату</label>
+          <div class="field-input${dateErr ? ' err' : ''}"><input type="date" id="calDate" max="${todayIso()}" value="${esc(s.date)}" ${ready ? '' : 'disabled'} /></div>
+          ${dateErr ? `<div class="hint err">${dateErr}</div>` : stale ? `<div class="hint warn-text">Остаток введён ${ddmm(s.date)} — проверьте, актуален ли он</div>` : ''}</div>
+      </div>
+      <div class="field"><label>Лимит кредитной линии, ₸</label>
+        <div class="field-input${limitErr ? ' err' : ''}"><input type="number" inputmode="decimal" min="0" id="calLimit" value="${esc(s.limitRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
+        <div class="hint${limitErr ? ' err' : ''}">${limitErr || (s.limitRaw.trim() === '' ? 'Одобренный банком лимит. Пусто — 0: любой минус будет «за лимитом»' : fmtMln(limit).replace('+', ''))}</div></div>
+      ${ready ? `<div class="hint">${saveNote}</div>` : ''}
+    </div>`;
+
+  if (cal.status === 'loading' || cal.status === 'idle') return settings + '<div class="card"><div class="empty">Загружаем сделки и курс НБ РК…</div></div>';
+  if (cal.status === 'error') return settings + `
+    <div class="card">
+      <div class="warning">Не удалось загрузить сделки: ${esc(cal.error)}<br>Сами сделки не потеряны — сервер не ответил.</div>
+      <button class="ghost-btn" id="calRetry">Повторить</button>
+    </div>`;
+
+  const res = buildCalendar(deals.list, opening, startIso, limit, (cur) => fx.rates[cur] || 0);
+  if (!res.included.length) {
+    const pending = deals.list.filter(d => !d.confirmed_at).length;
+    return settings + `
+      <div class="card">
+        <div class="empty">В календаре пока нет сделок<br>Календарь строится из сделок, подтверждённых финансистом, с датой поставки и направлением.${pending ? `<br>Ждут подтверждения: ${pending}` : ''}</div>
+        <button class="ghost-btn" data-view="deals">📋 Мои сделки</button>
+      </div>`;
+  }
+
+  const cell = (v, sign) => v ? (sign && v > 0 ? '+' : '') + fmtMlnPlain(v) : '—';
+  const rows = res.weeks.map(w => {
+    const [label, color] = CAL_STATUS[w.status];
+    return `<tr>
+      <td class="wk">${weekLabel(w)}</td>
+      <td style="color:#00d4aa">${cell(w.inc, true)}</td>
+      <td style="color:#ff6b6b">${cell(w.exp)}</td>
+      <td>${cell(w.issue)}</td>
+      <td>${cell(w.repay)}</td>
+      <td>${cell(w.debt)}</td>
+      <td style="color:${color};font-weight:700">${fmtMlnPlain(w.endBal)}</td>
+      <td style="color:${color}">${label}</td>
+    </tr>`;
+  }).join('');
+  const rateNote = Object.keys(CUR).filter(c => res.included.some(d => (d.currency || 'USD') === c) && fx.rates[c])
+    .map(c => `${c} ${fmt2(fx.rates[c])} ₸`).join(', ');
+
+  return settings + `
+    ${res.noRate.length ? `<div class="warning" style="margin-bottom:16px">Нет курса НБ РК для ${res.noRate.join(', ')} — сделки в этой валюте в календарь не вошли.</div>` : ''}
+    <div class="card">
+      <div class="section-title"><span>📅 По неделям · млн ₸</span><div class="line"></div></div>
+      <div class="cal-scroll">
+        <table class="cal-table">
+          <thead><tr><th>Неделя</th><th>Приход</th><th>Расход</th><th>Выдача кредита</th><th>Погашение</th><th>Долг на конец</th><th>Остаток на конец</th><th>Статус</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="hint" style="margin-top:10px">Модель кредита упрощена: линия выбирается ровно на сумму минуса и сразу гасится из поступлений. Проценты и комиссии не считаются.</div>
+      <div class="hint">Будущие поступления — по курсу НБ РК на сегодня${fx.date ? ` (${esc(fx.date)})` : ''}${rateNote ? ': ' + rateNote : ''}. Лаборатория, проценты и расходы вне сделок не входят.</div>
+    </div>`;
 }
 
 function setDealsFilter(f) {
@@ -1108,7 +1332,7 @@ async function initAuth() {
       const { data: u } = await sb.auth.getUser();
       if (u && u.user) auth.user = u.user;
       auth.emailSent = '';
-      if (prev !== auth.user.id) { deals.loaded = false; if (state.view === 'login') state.view = 'profile'; }
+      if (prev !== auth.user.id) { deals.loaded = false; cal.status = 'idle'; if (state.view === 'login') state.view = 'profile'; }
     }
     renderKeepFocus();
   });
@@ -1134,7 +1358,12 @@ function attachListeners() {
     if (el) el.addEventListener('input', (e) => { state[id] = Number(e.target.value) || 0; renderKeepFocus(); });
   });
   document.querySelectorAll('[data-view]').forEach(btn => {
-    btn.addEventListener('click', () => { state.view = btn.dataset.view; if (state.view === 'deals') deals.loaded = false; render(); window.scrollTo(0, 0); });
+    btn.addEventListener('click', () => {
+      state.view = btn.dataset.view;
+      if (state.view === 'deals') deals.loaded = false;
+      if (state.view === 'calendar' && cal.status !== 'loading') cal.status = 'idle'; // при каждом открытии — свежие сделки и курс
+      render(); window.scrollTo(0, 0);
+    });
   });
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
   on('googleLogin', signInGoogle);
@@ -1174,6 +1403,20 @@ function attachListeners() {
   if (ddl) ddl.addEventListener('input', (e) => { dd.form.delayRaw = e.target.value; renderKeepFocus(); });
   const ddp = document.getElementById('ddPrepay');
   if (ddp) ddp.addEventListener('input', (e) => { dd.form.prepayPct = e.target.value === '' ? NaN : Number(e.target.value); renderKeepFocus(); });
+  // календарь: пересчёт на каждый ввод (ФТ-19), сохранение в аккаунт — по завершении ввода
+  [['calBalance', 'balanceRaw'], ['calLimit', 'limitRaw']].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      cal.s[key] = e.target.value;
+      clearTimeout(cal.saveTimer);
+      cal.saveTimer = setTimeout(saveCalSettings, 800); // поле пересоздаётся при перерисовке, поэтому не 'change'
+      renderKeepFocus();
+    });
+  });
+  const cd = document.getElementById('calDate');
+  if (cd) cd.addEventListener('change', (e) => { cal.s.date = e.target.value; saveCalSettings(); });
+  on('calRetry', loadCalendar);
   on('ddSave', ddSave);
   on('ddCancel', () => ddTryLeave(dd.from));
   on('ddCalc', () => ddTryLeave('calc'));
