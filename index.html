@@ -209,6 +209,8 @@ const state = {
   view: 'calc',          // 'calc' | 'deals' | 'profile' | 'login'
   editingId: null,       // id открытой сохранённой сделки
   editingTitle: '',
+  editingCurrency: null, // валюта открытой сделки, как сохранена
+  editingFxRate: null,   // курс первого сохранения открытой сделки (fx_rate)
   dealTitle: '',
   dealCrop: '',
 };
@@ -612,13 +614,19 @@ async function saveDeal(asNew) {
     revenue: Math.round(c.revenue * 100) / 100,
     net_profit: Math.round(c.netProfit * 100) / 100,
     roi: Math.round(c.roi * 10) / 10,
-    fx_rate: rateFor(state.currency) || null,
   };
+  const updating = state.editingId && !asNew;
+  // fx_rate — курс на день первого сохранения, база для отметки курсового риска.
+  // При пересохранении не меняется; пишем заново только если курса не было или сменили валюту.
+  if (!updating || state.editingFxRate == null || state.editingCurrency !== state.currency) {
+    row.fx_rate = rateFor(state.currency) || null;
+  }
   let res;
-  if (state.editingId && !asNew) res = await sb.from('deals').update(row).eq('id', state.editingId).select().single();
+  if (updating) res = await sb.from('deals').update(row).eq('id', state.editingId).select().single();
   else res = await sb.from('deals').insert(row).select().single();
   if (res.error) return showToast('Не сохранилось: ' + res.error.message, 'err');
   state.editingId = res.data.id; state.editingTitle = res.data.title;
+  state.editingCurrency = res.data.currency; state.editingFxRate = res.data.fx_rate;
   deals.loaded = false;
   showToast('Сделка сохранена');
 }
@@ -630,6 +638,7 @@ function openDeal(id) {
   state.currency = d.currency || state.currency;
   state.dealTitle = d.title; state.dealCrop = (d.inputs && d.inputs.crop) || '';
   state.editingId = d.id; state.editingTitle = d.title;
+  state.editingCurrency = d.currency; state.editingFxRate = d.fx_rate;
   state.view = 'calc'; state.tab = 'deal';
   render();
   window.scrollTo(0, 0);
@@ -640,13 +649,13 @@ async function deleteDeal(id) {
   deals.confirmDelete = null;
   if (error) return showToast('Не удалилось: ' + error.message, 'err');
   deals.list = deals.list.filter(x => x.id !== id);
-  if (state.editingId === id) { state.editingId = null; state.editingTitle = ''; }
+  if (state.editingId === id) { state.editingId = null; state.editingTitle = ''; state.editingCurrency = null; state.editingFxRate = null; }
   showToast('Сделка удалена');
 }
 
 function newDeal() {
   Object.assign(state, DEFAULTS);
-  state.editingId = null; state.editingTitle = ''; state.dealTitle = ''; state.dealCrop = '';
+  state.editingId = null; state.editingTitle = ''; state.editingCurrency = null; state.editingFxRate = null; state.dealTitle = ''; state.dealCrop = '';
   render();
 }
 
