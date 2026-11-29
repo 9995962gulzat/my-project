@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Платёжный календарь — макет</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: рабочий инструмент финансиста, спокойно и точно, как план платежей в банке.
+   IDEA: недельный платёжный календарь — колонки недель с остатком на конец каждой.
+   PICTURE: мятное поле с самой тяжёлой неделей + столбики остатка по неделям с линией нуля и лимита.
+   COLOUR and TYPE: чёрный/белый + мята #b8f5d0; янтарь — в кредите, красный — за лимитом; Space Grotesk + Inter.
+   LAYOUT: шапка, переключатель состояний макета, итог + график, таблица недель, сделки в расчёте. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0c0c);--ink:light-dark(#111,#eceeed);--mut:light-dark(#5d6461,#9aa39f);--line:light-dark(#e4e7e5,#262a28);--card:light-dark(#f6f7f6,#151817);--mint:light-dark(#b8f5d0,#173d29);--mintInk:light-dark(#0b3a20,#b8f5d0);--red:light-dark(#c62828,#ff7b72);--amb:light-dark(#b26a00,#f0b54a);--grn:light-dark(#1f8a52,#5fd497);--blue:light-dark(#1d4ed8,#8ab4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.1;margin:0;text-wrap:balance}
+h2{font-size:20px;margin:26px 0 10px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 max(4vw,16px)}
+header{border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-block:12px}
+.logo{font:700 18px "Space Grotesk",sans-serif;margin-inline-end:auto}
+button,select,input{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:500}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.on{background:var(--card);border-color:var(--ink)}
+.btn.sm{min-height:36px;padding:0 12px;font-size:14px}
+.btn:focus-visible,input:focus-visible,select:focus-visible,.wk:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.demo{background:var(--card);border-bottom:1px solid var(--line);font-size:14px}
+.demo .wrap{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-block:8px}
+main{padding:20px 0 60px}
+.mark{font-size:13px;color:var(--mut);margin:4px 0 16px}
+.ctrl{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:18px}
+label.f{display:grid;gap:6px;font-size:14px;color:var(--mut)}
+label.f input,label.f select{min-height:44px;font-size:16px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.4fr);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.field{background:var(--mint);color:var(--mintInk);padding:22px;display:grid;gap:6px;align-content:start}
+.big{font:700 clamp(32px,5.5vw,48px)/1 "Space Grotesk",sans-serif;white-space:nowrap}
+.lbl{font-size:14px;color:var(--mut)}.field .lbl{color:inherit;opacity:.8}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.chip{background:color-mix(in srgb,var(--mintInk) 10%,transparent);border-radius:999px;padding:4px 12px;font-size:14px}
+.chart{padding:18px 18px 10px}
+.cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:6px;height:220px;position:relative}
+.wk{position:relative;cursor:pointer;border-radius:6px;background:none;border:0;padding:0}
+.wk:hover{background:var(--card)}
+.wk.sel{background:var(--card);box-shadow:inset 0 0 0 1px var(--ink)}
+.wk i{position:absolute;left:18%;right:18%;border-radius:4px}
+.zero,.lim{position:absolute;left:0;right:0;border-top:1px solid var(--ink);pointer-events:none}
+.lim{border-top:1px dashed var(--red)}
+.zero span,.lim span{position:absolute;right:0;top:-18px;font-size:12px;color:var(--mut);background:var(--bg);padding:0 4px}
+.lim span{color:var(--red)}
+.axis{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:6px;font-size:12px;color:var(--mut);text-align:center;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th{font-size:13px;color:var(--mut);font-weight:500}
+td:first-child,th:first-child{text-align:left}
+tr.click{cursor:pointer}tr.click:hover,tr.sel{background:var(--card)}
+.in{color:var(--grn)}.out{color:var(--red)}
+.st{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:500}
+.st.ok{background:color-mix(in srgb,var(--grn) 15%,transparent);color:var(--grn)}
+.st.cr{background:color-mix(in srgb,var(--amb) 18%,transparent);color:var(--amb)}
+.st.over{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
+.scroll{overflow-x:auto}
+.detail{border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:14px}
+.detail h3{margin:0 0 8px;font:700 17px "Space Grotesk",sans-serif}
+.pay{display:grid;grid-template-columns:60px minmax(0,1fr) auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px;align-items:center}
+.pay small{display:block;color:var(--mut);font-size:13px}
+.pay .s{text-align:right;white-space:nowrap}
+.crit{color:var(--red);font-size:13px;font-weight:600}
+.help{border-radius:12px;padding:12px 14px;margin:4px 0 14px;font-size:14px;background:color-mix(in srgb,var(--amb) 10%,transparent)}
+.help.over{background:color-mix(in srgb,var(--red) 10%,transparent)}
+.help b{display:block;margin-bottom:4px}.help ul{margin:0;padding-left:18px}.help li{margin:3px 0}
+.deal{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}
+.deal .t{margin-inline-end:auto}
+.deal input[type=checkbox]{width:22px;height:22px;accent-color:var(--ink)}
+.deal.off .t{opacity:.45}
+.fin{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer;min-height:44px}
+.fin input{width:22px;height:22px;accent-color:var(--grn)}
+.fx{font-size:13px;color:var(--red)}
+.box{border:1px solid var(--line);border-radius:16px;padding:28px;text-align:center;display:grid;gap:12px;justify-items:center}
+.box.err{border-color:var(--red)}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.skel{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--line),var(--card),var(--line));background-size:200% 100%;animation:sh 1.2s infinite linear;width:100%}
+@keyframes sh{to{background-position:-200% 0}}@media(prefers-reduced-motion:reduce){.skel{animation:none}}
+.note{font-size:13px;color:var(--mut);margin-top:10px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:10px;font-size:15px;display:none}
+@media(max-width:720px){.hero{grid-template-columns:1fr}.cols{height:170px}.axis{font-size:11px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <span class="logo">Агро P&amp;L</span>
+  <button class="btn" data-go="calc">Калькулятор</button>
+  <button class="btn" data-go="cal">Платёжный календарь</button>
+  <button class="btn" data-go="list">Мои сделки</button>
+</div></header>
+<div class="demo"><div class="wrap">
+  <span>Макет · состояние календаря:</span>
+  <button class="btn sm" data-st="empty">Пусто</button>
+  <button class="btn sm" data-st="loading">Загрузка</button>
+  <button class="btn sm" data-st="error">Ошибка курса</button>
+  <button class="btn sm" data-st="errdeals">Ошибка сделок</button>
+  <button class="btn sm" data-st="ready">Готово</button>
+</div></div>
+<main><div class="wrap" id="app"></div></main>
+<div class="toast" id="toast"></div>
+<script>
+{
+const RATE={USD:503.2,EUR:592.4};
+const TRANSIT={eu:['Европа',21],tr:['Турция',10],cn:['Китай',14]};
+const START=new Date(2026,10,30); // понедельник 30.11.2026
+const S={view:'cal',state:'ready',open:1000000*150,limit:1000000*40,weeks:10,sel:null,deal:null,manual:false,manualOpen:false,flt:'all'};
+let deals=[
+ {id:1,title:'Лён, Китай',vol:500,cur:'USD',buy:520,sell:610,log:35,sto:15,supply:1,dir:'cn',terms:'pre',pre:30,delay:0,on:true,fin:true,savedRate:517.6},
+ {id:2,title:'Чечевица, Турция',vol:300,cur:'EUR',buy:410,sell:470,log:28,sto:10,supply:8,dir:'tr',terms:'after',pre:0,delay:0,on:true,fin:true,savedRate:586.0},
+ {id:3,title:'Нут, Испания',vol:400,cur:'USD',buy:500,sell:585,log:45,sto:12,supply:15,dir:'eu',terms:'after',pre:0,delay:0,on:true,fin:true,savedRate:505.0},
+ {id:4,title:'Горох, Китай',vol:600,cur:'USD',buy:240,sell:300,log:35,sto:10,supply:22,dir:'cn',terms:'pre',pre:20,delay:0,on:true,fin:true,savedRate:500.1},
+ {id:5,title:'Горчица, Италия',vol:250,cur:'EUR',buy:620,sell:730,log:50,sto:15,supply:37,dir:'eu',terms:'after',pre:0,delay:0,on:true,fin:false,savedRate:590.0}];
+const app=document.getElementById('app');
+const n=v=>Math.round(v).toLocaleString('ru-RU');
+const mln=v=>(v/1e6).toLocaleString('ru-RU',{maximumFractionDigits:1})+' млн ₸';
+const dt=d=>{const x=new Date(START);x.setDate(x.getDate()+d);return x.toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})};
+const sym=c=>c==='USD'?'$':'€';
+
+function events(d){
+  const r=RATE[d.cur],rev=d.vol*d.sell*r,e=[];
+  if(d.terms==='pre'&&d.pre>0)e.push({day:d.supply,t:`Предоплата ${d.pre}%`,v:rev*d.pre/100,cust:true});
+  e.push({day:d.supply,t:'Оплата поставщику 100%',v:-d.vol*d.buy*r});
+  e.push({day:d.supply,t:'Хранение',v:-d.vol*d.sto*r});
+  e.push({day:d.supply,t:'Логистика',v:-d.vol*d.log*r});
+  if(d.terms==='pre')e.push({day:d.supply+3+d.delay,t:`Остаток ${100-d.pre}% по сканам документов`,v:rev*(100-d.pre)/100,cust:true});
+  else e.push({day:d.supply+TRANSIT[d.dir][1]+7+d.delay,t:'Оплата 100% после получения',v:rev,cust:true});
+  return e.map(x=>({...x,deal:d}));
+}
+function calc(){
+  const all=deals.filter(d=>d.on&&d.fin).flatMap(events);
+  let bal=S.open;const W=[];
+  for(let w=0;w<S.weeks;w++){
+    const p=all.filter(e=>e.day>=w*7&&e.day<w*7+7).sort((a,b)=>a.day-b.day);
+    const inn=p.filter(e=>e.v>0).reduce((s,e)=>s+e.v,0),out=p.filter(e=>e.v<0).reduce((s,e)=>s+e.v,0);
+    const d0=Math.max(0,-bal);bal+=inn+out;const d1=Math.max(0,-bal);W.push({w,p,inn,out,bal,debt:d1,draw:Math.max(0,d1-d0),repay:Math.max(0,d0-d1),st:bal>=0?'ok':bal>=-S.limit?'cr':'over'});
+  }
+  const min=W.reduce((a,b)=>b.bal<a.bal?b:a,W[0]);
+  return {W,min,neg:W.filter(x=>x.st!=='ok').length,over:W.filter(x=>x.st==='over').length,later:all.filter(e=>e.day>=S.weeks*7).length};
+}
+const ST={ok:'В плюсе',cr:'В кредите',over:'За лимитом'};
+const wkLabel=w=>`${dt(w*7)}–${dt(w*7+6)}`;
+// критичная оплата: без неё неделя уходит за лимит / в минус
+function critical(W,wk,e){return e.cust&&wk.bal-e.v<(wk.st==='ok'?0:-S.limit)}
+
+function chart(r){
+  const vals=r.W.map(x=>x.bal),hi=Math.max(0,...vals),lo=Math.min(-S.limit*1.1,...vals),span=hi-lo||1,y=v=>(hi-v)/span*100;
+  const col=x=>x.st==='ok'?'var(--grn)':x.st==='cr'?'var(--amb)':'var(--red)';
+  return `<div class="chart"><div class="cols" style="--n:${r.W.length}">
+   ${r.W.map(x=>{const a=y(Math.max(x.bal,0)),b=y(Math.min(x.bal,0));return `<button class="wk${S.sel===x.w?' sel':''}" data-wk="${x.w}" aria-label="Неделя ${wkLabel(x.w)}, остаток ${mln(x.bal)}"><i style="top:${a}%;bottom:${100-b}%;background:${col(x)}"></i></button>`}).join('')}
+   <div class="zero" style="top:${y(0)}%"><span>0</span></div>
+   <div class="lim" style="top:${y(-S.limit)}%"><span>лимит −${mln(S.limit)}</span></div>
+  </div><div class="axis" style="--n:${r.W.length}">${r.W.map(x=>`<span>${dt(x.w*7)}</span>`).join('')}</div>
+  <p class="note">Остаток на конец недели по всем сделкам в расчёте, без зарплат, налогов, аренды и других расходов вне сделок. Нажмите на неделю — откроются её платежи.</p></div>`;
+}
+// разбивка недели по дням: остаток на конец каждого дня
+function dayTable(r,x){
+  let bal=x.w?r.W[x.w-1].bal:S.open;const rows=[];
+  for(let d=x.w*7;d<x.w*7+7;d++){
+    const p=x.p.filter(e=>e.day===d),inn=p.filter(e=>e.v>0).reduce((s,e)=>s+e.v,0),out=p.filter(e=>e.v<0).reduce((s,e)=>s+e.v,0);
+    bal+=inn+out;const st=bal>=0?'ok':bal>=-S.limit?'cr':'over';
+    const day=new Date(START);day.setDate(day.getDate()+d);
+    const cr=p.filter(e=>critical(r.W,x,e));
+    rows.push(`<tr${cr.length?' style="background:color-mix(in srgb,var(--red) 7%,transparent)"':''}><td>${day.toLocaleDateString('ru-RU',{weekday:'short'})} ${dt(d)}</td><td class="in">${inn?'+'+mln(inn):'—'}</td><td class="out">${out?'−'+mln(-out):'—'}</td><td><b>${mln(bal)}</b></td><td><span class="st ${st}">${ST[st]}</span></td><td style="text-align:left">${cr.length?cr.map(e=>`<span class="crit">⚠ ${e.deal.title}: ${e.t.toLowerCase()} +${mln(e.v)}</span>`).join('<br>'):'<span class="lbl">—</span>'}</td></tr>`);
+  }
+  return `<div class="scroll" style="margin:6px 0 14px"><table><tr><th>День</th><th>Приход</th><th>Расход</th><th>Остаток на конец дня</th><th>Статус</th><th style="text-align:left">Критичная оплата</th></tr>${rows.join('')}</table></div>
+   <p class="note" style="margin-top:-8px">${x.p.some(e=>critical(r.W,x,e))?`⚠ Критичная — оплата покупателя, без которой неделя ${x.st==='ok'?'уйдёт в минус':'выйдет за лимит'}. Её задержку стоит контролировать в первую очередь.`:'Критичных оплат на этой неделе нет.'}</p>`;
+}
+// подсказка: что делать, если неделя за лимитом / в кредите
+function helpBox(r,x){
+  // худший остаток внутри недели (по дням), а не только на конец недели
+  let b=x.w?r.W[x.w-1].bal:S.open,lo=b;for(const e of x.p){b+=e.v;lo=Math.min(lo,b)}
+  if(lo>=0)return '';
+  const over=lo<-S.limit,gap=over?-lo-S.limit:-lo;
+  const nxt=r.W.slice(x.w+1).find(w=>w.inn>0);
+  return `<div class="help ${over?'over':'cr'}"><b>${over?`Неделя за лимитом на ${mln(gap)} — что можно сделать`:`Неделя в кредите на ${mln(gap)} — если не хотите брать кредит`}</b><ul>
+   <li><b style="display:inline">Кредит или транш:</b> ${over?`доп. транш или временное увеличение лимита минимум на ${mln(gap)}`:`выбрать ${mln(gap)} из кредитной линии`}${x.bal>lo?', погашение с поступлений этой же недели':nxt?`, погашение с поступлений недели ${wkLabel(nxt.w)}`:''}.</li>
+   <li><b style="display:inline">Сдвиг поставки:</b> перенести оплату поставщику на неделю после ближайшего поступления — нажмите «Открыть» у сделки ниже и смените дату.</li>
+   <li><b style="display:inline">Ранняя оплата:</b> договориться с покупателем о предоплате или более ранней оплате, можно со скидкой.</li>
+   <li><b style="display:inline">Пауза в новых сделках:</b> не подтверждать сделки с оплатой поставщику до ${dt(x.w*7+6)}, пока неделя не выйдет из ${over?'зоны за лимитом':'минуса'}.</li></ul></div>`;
+}
+function weekDetail(r){
+  if(S.sel===null)return '';
+  const x=r.W[S.sel];
+  return `<div class="detail" id="det"><h3>Неделя ${wkLabel(x.w)} · остаток ${mln(x.bal)} <span class="st ${x.st}">${ST[x.st]}</span></h3>${helpBox(r,x)}${dayTable(r,x)}
+   ${x.p.length?x.p.map(e=>`<div class="pay"><span class="lbl">${dt(e.day)}</span><span>${e.deal.title} — ${e.t}${critical(r.W,x,e)?'<span class="crit"> · критичная оплата: без неё неделя '+(x.st==='ok'?'уйдёт в минус':'выйдет за лимит')+'</span>':''}<small>${e.deal.cur==='USD'?'':'EUR · '}курс ${RATE[e.deal.cur]} ₸</small></span><span class="s ${e.v>0?'in':'out'}">${e.v>0?'+':'−'}${mln(Math.abs(e.v))}</span></div>`).join(''):'<p class="lbl">Платежей на этой неделе нет.</p>'}
+   <div class="row" style="justify-content:flex-start;margin-top:12px">${[...new Set(x.p.map(e=>e.deal.id))].map(id=>`<button class="btn sm" data-deal="${id}">Открыть «${deals.find(d=>d.id===id).title}»</button>`).join('')}<button class="btn sm" data-act="close">Закрыть</button></div></div>`;
+}
+function calView(){
+  let body='';
+  const ctrl=`<div class="ctrl"><label class="f">Остаток на начало (30.11), ₸<input type="number" id="open" value="${S.open}"></label>
+   <label class="f">Лимит кредитной линии, ₸<input type="number" id="limit" value="${S.limit}"></label>
+   <label class="f">Горизонт<select id="weeks">${[6,10,14].map(w=>`<option value="${w}"${S.weeks===w?' selected':''}>${w} недель</option>`).join('')}</select></label></div>`;
+  if(S.state==='empty')body=`<div class="box"><h2 style="margin:0">В календаре пока нет сделок</h2><p class="lbl">Календарь строится из сохранённых сделок с датой поставки. Сохраните сделку в калькуляторе или укажите дату поставки у существующей.</p>
+   <div class="row"><button class="btn pri" data-go="calc">Новая сделка</button><button class="btn" data-go="list">Указать дату в сделке</button><button class="btn" data-act="sample">Показать пример</button></div></div>`;
+  else if(S.state==='loading')body=ctrl+`<div class="box"><h2 style="margin:0">Загружаем сделки и курс НБ РК…</h2><div class="skel"></div><div class="skel" style="width:75%"></div><div class="skel" style="width:55%"></div><button class="btn sm" data-st="error">Отмена</button></div>`;
+  else if(S.state==='errdeals')body=`<div class="box err"><h2 style="margin:0">Не удалось загрузить сделки</h2><p class="lbl">Календарь не построен: без сделок нечего считать. Сами сделки не потеряны — сервер не ответил. Повторите или откройте последний построенный календарь только для просмотра.</p>
+   <div class="row"><button class="btn pri" data-act="retry">Повторить</button><button class="btn" data-act="stale">Последний календарь (29.11, 09:00)</button></div></div>`;
+  else if(S.state==='error')body=ctrl+`<div class="box err"><h2 style="margin:0">Не удалось загрузить курс НБ РК</h2><p class="lbl">Поступления от покупателей в USD и EUR нельзя перевести в тенге. Повторите или введите курсы вручную.</p>
+   <div class="row"><button class="btn pri" data-act="retry">Повторить</button><button class="btn" data-act="manualOpen">Ввести курсы вручную</button></div>
+   ${S.manualOpen?`<div class="row"><label class="f" style="text-align:left">USD, ₸<input type="number" id="mUSD" value="${RATE.USD}"></label><label class="f" style="text-align:left">EUR, ₸<input type="number" id="mEUR" value="${RATE.EUR}"></label><button class="btn pri" data-act="manual" style="align-self:end">Применить</button></div>`:''}</div>`;
+  else{
+    const r=calc(),m=r.min;
+    body=(S.stale?`<div class="box err" style="padding:14px;margin-bottom:14px;text-align:left;justify-items:start"><b>Сделки не загрузились — показан календарь на 29.11, 09:00</b><span class="lbl">Изменения после этого времени не учтены. Не принимайте решения по кредиту по этим цифрам, пока сделки не загрузятся.</span><button class="btn sm" data-act="retry">Повторить загрузку</button></div>`:'')+ctrl+`<div class="hero"><div class="field"><span class="lbl">Самая тяжёлая неделя</span><span class="big">${mln(m.bal)}</span><span>${wkLabel(m.w)} · <b>${ST[m.st]}</b></span>
+      <span class="lbl" style="font-size:13px">ⓘ Учтены только платежи по сделкам. Расходы вне сделок — зарплаты, налоги, аренда — не учитываются: реальный остаток будет ниже.</span>
+      <div class="chips"><span class="chip">Недель в минусе: ${r.neg}</span><span class="chip">За лимитом: ${r.over}</span></div>
+      <button class="btn sm" data-wk="${m.w}" style="justify-self:start;margin-top:10px">Платежи этой недели</button>
+      <span class="lbl" style="margin-top:8px">Курс НБ РК: USD ${RATE.USD} · EUR ${RATE.EUR}${S.manual?' · введены вручную':''}</span></div>${chart(r)}</div>
+     ${weekDetail(r)}
+     <h2>По неделям</h2><div class="scroll"><table><tr><th>Неделя</th><th>Приход</th><th>Расход</th><th>Выдача кредита</th><th>Погашение кредита</th><th>Долг на конец</th><th>Остаток на конец</th><th>Статус</th></tr>
+     ${r.W.map(x=>`<tr class="click${S.sel===x.w?' sel':''}" data-wk="${x.w}"><td>${wkLabel(x.w)}</td><td class="in">${x.inn?'+'+mln(x.inn):'—'}</td><td class="out">${x.out?'−'+mln(-x.out):'—'}</td><td>${x.draw?mln(x.draw):'—'}</td><td>${x.repay?mln(x.repay):'—'}</td><td>${x.debt?mln(x.debt):'—'}</td><td><b>${mln(x.bal)}</b></td><td><span class="st ${x.st}">${ST[x.st]}</span></td></tr>`).join('')}</table></div>
+     <p class="note">Кредит в макете упрощён: считаем, что линия выбирается ровно на сумму минуса и сразу гасится из поступлений. Проценты, комиссии банка и график траншей по договору не учитываются.</p>
+     ${r.later?`<p class="note">Ещё ${r.later} плат. позже горизонта — увеличьте горизонт.</p>`:''}
+     <h2>Сделки в расчёте</h2>
+     ${deals.map(d=>{const ch=(RATE[d.cur]-d.savedRate)/d.savedRate*100;return `<div class="deal${d.on&&d.fin?'':' off'}"><input type="checkbox" data-tog="${d.id}"${d.on&&d.fin?' checked':''}${d.fin?'':' disabled'} aria-label="Учитывать ${d.title}">
+       <div class="t"><b>${d.title}</b> <span class="st ${d.fin?'ok':'cr'}">${d.fin?'Подтверждено финансистом':'Ждёт подтверждения'}</span> · ${d.vol} т · поставка ${dt(d.supply)}${d.delay?` · <span class="out">задержка оплаты ${d.delay} дн.</span>`:''}<div class="lbl">${d.terms==='pre'?`Предоплата ${d.pre}% + остаток по сканам`:'100% через 7 дней после получения'} · ${TRANSIT[d.dir][0]}</div>${ch<=-2?`<div class="fx">* ${d.cur} подешевел к тенге на ${Math.abs(ch).toFixed(1)}% с момента сохранения</div>`:''}</div>
+       <button class="btn sm" data-deal="${d.id}">Открыть</button></div>`}).join('')}
+     <p class="note">План по условиям сделок, не банковский факт. В календарь попадают только сделки, подтверждённые финансистом (подтверждение — в «Мои сделки»). Снимите галочку, чтобы увидеть календарь без сделки. Порог «насколько уходить в кредит» решает финансист.</p>`;
+  }
+  return `<h1>Платёжный календарь</h1><p class="mark">Макет · сделки и суммы условные, неделя с понедельника</p>`+body;
+}
+function dealView(){
+  const d=deals.find(x=>x.id===S.deal),ev=events(d).sort((a,b)=>a.day-b.day);
+  return `<h1>${d.title} — ${d.vol} т</h1><p class="mark">Макет · платежи сделки в календаре</p>
+   <div class="ctrl"><label class="f">Дата поставки<select id="supply">${Array.from({length:8},(_,i)=>i*7+d.supply%7).map(v=>`<option value="${v}"${v===d.supply?' selected':''}>${dt(v)}.2026</option>`).join('')}</select></label>
+   <label class="f">Задержка оплаты покупателя, дней<input type="number" id="delay" min="0" value="${d.delay}"></label>
+   <label class="f">Условия оплаты<select id="terms"><option value="pre"${d.terms==='pre'?' selected':''}>Предоплата + остаток по сканам</option><option value="after"${d.terms==='after'?' selected':''}>100% через 7 дней после получения</option></select></label></div>
+   ${ev.map(e=>`<div class="pay"><span class="lbl">${dt(e.day)}</span><span>${e.t}<small>${e.cust?'от покупателя, в '+d.cur:'в ₸, по курсу '+RATE[d.cur]}</small></span><span class="s ${e.v>0?'in':'out'}">${e.v>0?'+':'−'}${mln(Math.abs(e.v))}</span></div>`).join('')}
+   <div class="row" style="justify-content:flex-start;margin-top:18px"><button class="btn pri" data-act="saveDeal">Сохранить и вернуться в календарь</button><button class="btn" data-go="cal">Отмена</button><button class="btn" data-go="calc">Открыть в калькуляторе</button></div>`;
+}
+function listView(){
+  const F={all:['Все',()=>true],wait:['Ждут подтверждения',d=>!d.fin],ok:['Подтверждены',d=>d.fin]},list=deals.filter(F[S.flt][1]);
+  return `<h1>Мои сделки</h1><p class="mark">Макет · сохранённые сделки</p>
+   <div class="row" role="group" aria-label="Фильтр" style="justify-content:flex-start;margin-bottom:8px">${Object.entries(F).map(([k,[t,f]])=>`<button class="btn sm${S.flt===k?' on':''}" data-flt="${k}" aria-pressed="${S.flt===k}">${t} · ${deals.filter(f).length}</button>`).join('')}</div>
+   ${list.length?'':`<p class="lbl">${S.flt==='wait'?'Все сделки подтверждены финансистом.':'Подтверждённых сделок пока нет.'}</p>`}
+   ${list.map(d=>`<div class="deal"><div class="t"><b>${d.title}</b> · ${d.vol} т · ${d.cur}<div class="lbl">Поставка ${dt(d.supply)}.2026 · ${!d.fin?'ждёт подтверждения — в календарь не входит':d.on?'в календаре':'убрана из расчёта'}</div></div><label class="fin"><input type="checkbox" data-fin="${d.id}"${d.fin?' checked':''}> Подтверждено финансистом</label><button class="btn sm" data-deal="${d.id}">Дата и условия оплаты</button><button class="btn sm" data-go="calc">Открыть расчёт</button></div>`).join('')}
+   <div class="row" style="justify-content:flex-start;margin-top:16px"><button class="btn pri" data-go="cal">Перейти в календарь</button></div>`;
+}
+function calcView(){
+  return `<h1>Калькулятор сделки</h1><p class="mark">Макет · существующий экран сервиса, здесь не меняется</p>
+   <div class="box"><p>Калькулятор P&amp;L уже работает на сайте. В рамках фичи в форму сделки добавляются только: <b>дата поставки</b>, <b>условия и сроки оплаты покупателя</b>.</p>
+   <div class="row"><button class="btn pri" data-act="newDeal">Сохранить сделку в календарь</button><button class="btn" data-go="cal">Назад к календарю</button></div></div>`;
+}
+function render(){
+  app.innerHTML=S.view==='deal'?dealView():S.view==='list'?listView():S.view==='calc'?calcView():calView();
+  document.querySelectorAll('[data-st]').forEach(b=>b.classList.toggle('on',S.view==='cal'&&b.dataset.st===S.state));
+  document.querySelectorAll('[data-go]').forEach(b=>b.closest('header')&&b.classList.toggle('on',b.dataset.go===S.view));
+}
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2200)}
+function load(){S.stale=false;S.state='loading';S.view='cal';render();setTimeout(()=>{if(S.state==='loading'){S.state='ready';render()}},1300)}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button,tr.click');if(!b)return;const d=b.dataset;
+  if(d.go){S.view=d.go;S.sel=null}
+  else if(d.act==='stale'){S.stale=true;S.state='ready'}
+  else if(d.st){S.view='cal';S.state=d.st;S.manualOpen=false;S.stale=false;if(d.st==='loading'){load();return}}
+  else if(d.wk!==undefined){S.sel=S.sel===+d.wk?null:+d.wk;render();const el=document.getElementById('det');if(el)el.scrollIntoView({block:'nearest',behavior:'smooth'});return}
+  else if(d.deal){S.view='deal';S.deal=+d.deal}
+  else if(d.flt){S.flt=d.flt}
+  else if(d.act==='close'){S.sel=null}
+  else if(d.act==='sample'||d.act==='retry'){load();return}
+  else if(d.act==='manualOpen'){S.manualOpen=true}
+  else if(d.act==='manual'){RATE.USD=+document.getElementById('mUSD').value||RATE.USD;RATE.EUR=+document.getElementById('mEUR').value||RATE.EUR;S.manual=true;S.state='ready';S.manualOpen=false}
+  else if(d.act==='saveDeal'){S.view='cal';S.state='ready';toast('Сделка обновлена, календарь пересчитан')}
+  else if(d.act==='newDeal'){deals.push({id:Date.now(),title:'Лён, Турция',vol:200,cur:'USD',buy:530,sell:600,log:30,sto:15,supply:29,dir:'tr',terms:'pre',pre:25,delay:0,on:true,fin:false,savedRate:RATE.USD});S.view='cal';S.state='ready';toast('Сделка «Лён, Турция» сохранена: попадёт в календарь после подтверждения финансистом')}
+  else return;
+  render();
+});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.fin){const x=deals.find(z=>z.id==t.dataset.fin);x.fin=t.checked;render();toast(x.fin?`«${x.title}» подтверждена финансистом`:`Подтверждение «${x.title}» снято`);return}
+  if(t.dataset.tog){deals.find(x=>x.id==t.dataset.tog).on=t.checked;render();return}
+  if(['open','limit','weeks'].includes(t.id)){S[t.id]=+t.value||0;render();return}
+  if(S.view==='deal'&&['supply','delay','terms'].includes(t.id)){const x=deals.find(z=>z.id===S.deal);x[t.id]=t.id==='terms'?t.value:Math.max(0,+t.value||0);if(t.id==='terms'&&t.value==='pre'&&!x.pre)x.pre=20;render()}
+});
+render();
+}
+</script>
+</body>
+</html>
