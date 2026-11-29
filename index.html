@@ -84,6 +84,9 @@
   .field-input input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: #e8f4ff; padding: 11px 12px; font-family: 'DM Mono', monospace; font-size: 15px; }
   .field-input .suffix { padding: 11px 10px; color: #8a9bb0; font-family: 'DM Mono', monospace; font-size: 11px; white-space: nowrap; }
   .field .hint { font-size: 10.5px; color: #4a6a8a; margin-top: 4px; font-family: 'DM Mono', monospace; }
+  .field .hint.err { color: #ff9b6b; }
+  .field-input.err { border-color: #cc3333; }
+  .field-input input[type=date] { color-scheme: dark; }
 
   .seg { display: flex; background: #0d1b2a; border: 1px solid #1e3a5f; border-radius: 8px; padding: 3px; gap: 3px; }
   .seg button { flex: 1; border: none; background: transparent; color: #6a8aaa; padding: 9px 4px; border-radius: 6px; font-size: 11.5px; font-family: 'DM Sans', sans-serif; cursor: pointer; }
@@ -213,7 +216,16 @@ const state = {
   editingFxRate: null,   // курс первого сохранения открытой сделки (fx_rate)
   dealTitle: '',
   dealCrop: '',
+  // Поля платёжного календаря — отдельные колонки deals, не inputs
+  supplyDate: '',              // 'YYYY-MM-DD' или ''
+  destination: '',             // 'eu' | 'tr' | 'cn' | '' — не выбрано
+  buyerTerms: 'after_receipt', // 'after_receipt' | 'prepay_scans'
+  prepayPct: 30,               // % предоплаты, только для prepay_scans
 };
+
+// Значения полей календаря для новой сделки и для старых сделок без них
+const CAL_DEFAULTS = { supplyDate: '', destination: '', buyerTerms: 'after_receipt', prepayPct: 30 };
+const prepayValid = () => state.buyerTerms !== 'prepay_scans' || (Number.isFinite(state.prepayPct) && state.prepayPct >= 1 && state.prepayPct <= 99);
 
 // Поля калькулятора, которые сохраняются в сделку
 const INPUT_KEYS = ['currency', 'volume', 'buyPrice', 'sellPrice', 'logistics', 'storageMode', 'storageFixed', 'storageRate', 'storageUnit', 'storageTerm', 'lab', 'credit', 'creditRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
@@ -606,6 +618,7 @@ async function saveDeal(asNew) {
   if (!auth.user) { state.view = 'login'; render(); return; }
   const title = state.dealTitle.trim();
   if (!title) return showToast('Введите название сделки', 'err');
+  if (!prepayValid()) return showToast('Предоплата — от 1 до 99%', 'err');
   const c = calc();
   const inputs = Object.fromEntries(INPUT_KEYS.map(k => [k, state[k]]));
   inputs.crop = state.dealCrop.trim();
@@ -614,6 +627,10 @@ async function saveDeal(asNew) {
     revenue: Math.round(c.revenue * 100) / 100,
     net_profit: Math.round(c.netProfit * 100) / 100,
     roi: Math.round(c.roi * 10) / 10,
+    supply_date: state.supplyDate || null,
+    destination: state.destination || null,
+    buyer_terms: state.buyerTerms,
+    prepay_pct: state.buyerTerms === 'prepay_scans' ? state.prepayPct : null,
   };
   const updating = state.editingId && !asNew;
   // fx_rate — курс на день первого сохранения, база для отметки курсового риска.
@@ -628,7 +645,7 @@ async function saveDeal(asNew) {
   state.editingId = res.data.id; state.editingTitle = res.data.title;
   state.editingCurrency = res.data.currency; state.editingFxRate = res.data.fx_rate;
   deals.loaded = false;
-  showToast('Сделка сохранена');
+  showToast(res.data.confirmed_at ? 'Сделка сохранена' : `Сделка «${res.data.title}» сохранена: попадёт в календарь после подтверждения финансистом`);
 }
 
 function openDeal(id) {
@@ -639,6 +656,13 @@ function openDeal(id) {
   state.dealTitle = d.title; state.dealCrop = (d.inputs && d.inputs.crop) || '';
   state.editingId = d.id; state.editingTitle = d.title;
   state.editingCurrency = d.currency; state.editingFxRate = d.fx_rate;
+  // Старые сделки без полей календаря получают значения по умолчанию (в базе не меняются, пока не сохранят)
+  Object.assign(state, CAL_DEFAULTS, {
+    supplyDate: d.supply_date || '',
+    destination: d.destination || '',
+    buyerTerms: d.buyer_terms || 'after_receipt',
+    prepayPct: d.prepay_pct != null ? Number(d.prepay_pct) : 30,
+  });
   state.view = 'calc'; state.tab = 'deal';
   render();
   window.scrollTo(0, 0);
@@ -654,7 +678,7 @@ async function deleteDeal(id) {
 }
 
 function newDeal() {
-  Object.assign(state, DEFAULTS);
+  Object.assign(state, DEFAULTS, CAL_DEFAULTS);
   state.editingId = null; state.editingTitle = ''; state.editingCurrency = null; state.editingFxRate = null; state.dealTitle = ''; state.dealCrop = '';
   render();
 }
@@ -666,6 +690,16 @@ function saveFormHtml() {
       <div class="section-title"><span>💾 ${editing ? 'Сохранённая сделка' : 'Добавить сделку'}</span><div class="line"></div></div>
       <div class="field"><label>Название сделки</label><div class="field-input"><input type="text" id="dealTitle" maxlength="80" placeholder="Например: Лён, Костанай → Китай" value="${esc(state.dealTitle)}" /></div></div>
       <div class="field"><label>Культура</label><div class="field-input"><input type="text" id="dealCrop" maxlength="40" placeholder="Лён, чечевица, нут…" value="${esc(state.dealCrop)}" /></div></div>
+      <div class="section-title" style="margin-top:18px"><span>📅 Для платёжного календаря</span><div class="line"></div></div>
+      <div class="field"><label>Дата поставки</label><div class="field-input"><input type="date" id="supplyDate" value="${esc(state.supplyDate)}" /></div>
+        <div class="hint">В этот день — оплата поставщику, логистика и хранение</div></div>
+      <div class="field"><label>Направление</label>${seg('destination', [['', 'Не выбрано'], ['eu', 'Европа'], ['tr', 'Турция'], ['cn', 'Китай']])}
+        <div class="hint">Задаёт срок доставки: Европа 18 дн., Турция 9, Китай 11</div></div>
+      <div class="field"><label>Условия оплаты покупателя</label>${seg('buyerTerms', [['after_receipt', '100% через 7 дн. после получения'], ['prepay_scans', 'Предоплата + остаток по сканам']])}</div>
+      ${state.buyerTerms === 'prepay_scans' ? `
+        <div class="field"><label>Предоплата</label>
+          <div class="field-input${prepayValid() ? '' : ' err'}"><input type="number" inputmode="decimal" id="prepayPct" min="1" max="99" value="${Number.isFinite(state.prepayPct) ? state.prepayPct : ''}" /><span class="suffix">%</span></div>
+          <div class="hint${prepayValid() ? '' : ' err'}">${prepayValid() ? 'Остаток — после сканов документов об отправке' : 'Предоплата — от 1 до 99%'}</div></div>` : ''}
       ${auth.user ? `
         <button class="primary-btn" id="saveDeal">${editing ? '💾 Сохранить изменения' : '💾 Сохранить сделку'}</button>
         ${editing ? '<button class="ghost-btn" id="saveDealNew">＋ Сохранить как новую</button>' : ''}
@@ -836,6 +870,10 @@ function attachListeners() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', (e) => { state[id] = e.target.value; });
   });
+  const sd = document.getElementById('supplyDate');
+  if (sd) sd.addEventListener('change', (e) => { state.supplyDate = e.target.value; });
+  const pp = document.getElementById('prepayPct');
+  if (pp) pp.addEventListener('input', (e) => { state.prepayPct = e.target.value === '' ? NaN : Number(e.target.value); renderKeepFocus(); });
 
   const mr = document.getElementById('manualRate');
   if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = Number(e.target.value) || 0; renderKeepFocus(); });
