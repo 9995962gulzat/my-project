@@ -802,6 +802,13 @@ function calRate(cur) {
   return fx.rates[cur] || 0;
 }
 const calDealsList = () => cal.stale && cal.snap ? cal.snap.deals : deals.list;
+// «29.11, 21:22» по Алматы — всегда UTC+5, независимо от часового пояса устройства (решение в спецификации, ФТ-11)
+const ALMATY_OFFSET_MIN = 5 * 60;
+function fmtAlmaty(iso) {
+  const d = new Date(new Date(iso).getTime() + ALMATY_OFFSET_MIN * 60000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}, ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
 const fmtStamp = (iso) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 function todayIso() {
@@ -1157,7 +1164,7 @@ function calendarView() {
   const dateErr = calDateErr(), limitErr = calLimitErr();
   const startIso = dateErr ? todayIso() : s.date;
   const stale = !dateErr && s.date < addDays(todayIso(), -7);
-  const updated = cal.updatedAt ? new Date(cal.updatedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const updated = cal.updatedAt ? fmtAlmaty(cal.updatedAt) + ' (Алматы)' : '';
   const saveNote = cal.saveState === 'saving' ? 'сохраняем…'
     : cal.saveState === 'error' ? '<span style="color:#ff9b6b">не сохранено — расчёт только на этом устройстве</span>'
     : updated ? `обновлено ${updated}` : 'ещё не сохранено';
