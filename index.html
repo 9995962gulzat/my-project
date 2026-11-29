@@ -1424,8 +1424,7 @@ function attachListeners() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', (e) => { state[id] = e.target.value; });
   });
-  const sd = document.getElementById('supplyDate');
-  if (sd) sd.addEventListener('change', (e) => { state.supplyDate = e.target.value; });
+  bindDateInput('supplyDate', (v) => { state.supplyDate = v; }, () => {});
   const pp = document.getElementById('prepayPct');
   if (pp) pp.addEventListener('input', (e) => { state.prepayPct = e.target.value === '' ? NaN : Number(e.target.value); renderKeepFocus(); });
 
@@ -1433,28 +1432,32 @@ function attachListeners() {
   if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = Number(e.target.value) || 0; renderKeepFocus(); });
 }
 
-// Поле даты: пока набирают год, браузер шлёт промежуточные даты (0002-…, 0020-…).
-// Перерисовка пересоздаёт поле и сбивает ввод, поэтому применяем дату, когда год набран
-// полностью (через паузу) или когда поле теряет фокус. Пустое значение — сразу.
+// Поле даты: пока набирают день, месяц и год, браузер на каждую цифру шлёт промежуточную
+// дату (03.11.2026, 0002-…). Перерисовка пересоздаёт поле и сбрасывает ввод, поэтому, пока
+// фокус в поле, дату только запоминаем, а применяем (пересчёт, сохранение) при уходе из поля
+// или по Enter.
 function bindDateInput(id, set, commit) {
   const el = document.getElementById(id);
   if (!el) return;
-  let timer = null, pending = false;
-  const apply = () => { clearTimeout(timer); if (!pending) return; pending = false; commit(); };
+  let pending = false;
+  // setTimeout: к этому моменту фокус уже ушёл из поля, и перерисовка не будет отложена снова
+  const apply = () => setTimeout(() => {
+    const deferred = renderKeepFocus.deferred; renderKeepFocus.deferred = false;
+    if (pending) { pending = false; commit(); } else if (deferred) renderKeepFocus();
+  }, 0);
   el.addEventListener('change', (e) => {
-    const v = e.target.value;
-    set(v);
+    set(e.target.value);
     pending = true;
-    clearTimeout(timer);
-    const y = Number(v.slice(0, 4));
-    if (!v) apply();
-    else if (y >= 1900 && y <= 2100) timer = setTimeout(apply, 700);
+    if (document.activeElement !== el) apply(); // выбрали в календаре браузера без фокуса в поле
   });
   el.addEventListener('blur', apply);
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
 }
 
 function renderKeepFocus() {
   const active = document.activeElement;
+  // не пересоздаём поле даты, пока в нём набирают — перерисуем при уходе из поля
+  if (active && active.tagName === 'INPUT' && active.type === 'date' && active.id) { renderKeepFocus.deferred = true; return; }
   const activeId = active && active.id;
   let selStart = null, selEnd = null;
   try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (e) {}
