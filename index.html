@@ -381,7 +381,7 @@ function field(id, label, value, opts = {}) {
       <label>${label}</label>
       <div class="field-input">
         ${prefix ? `<span class="prefix">${prefix}</span>` : ''}
-        <input type="number" inputmode="decimal" id="${id}" value="${value}" />
+        <input type="text" autocomplete="off" inputmode="decimal" id="${id}" value="${value}" />
         ${suffix ? `<span class="suffix">${suffix}</span>` : ''}
       </div>
       ${hint ? `<div class="hint">${hint}</div>` : ''}
@@ -761,7 +761,7 @@ function mondayOf(iso) {
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 — вс
   return addDays(iso, -((dow + 6) % 7));
 }
-const numOrNull = (raw) => { if (String(raw).trim() === '') return null; const n = Number(raw); return Number.isFinite(n) ? n : null; };
+const numOrNull = (raw) => { if (String(raw).trim() === '') return null; const n = parseNum(raw); return Number.isFinite(n) ? n : null; };
 const calDateErr = () => !cal.s.date ? 'Укажите дату остатка' : cal.s.date > todayIso() ? 'Дата остатка не может быть в будущем' : '';
 const calLimitErr = () => { const n = numOrNull(cal.s.limitRaw); return n != null && n < 0 ? 'Лимит не может быть меньше 0' : ''; };
 
@@ -949,14 +949,14 @@ function calendarView() {
       <div class="section-title"><span>🏦 Остаток и кредитная линия</span><div class="line"></div></div>
       <div class="row2">
         <div class="field"><label>Остаток на начало, ₸</label>
-          <div class="field-input"><input type="number" inputmode="decimal" id="calBalance" value="${esc(s.balanceRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
+          <div class="field-input"><input type="text" autocomplete="off" inputmode="decimal" id="calBalance" value="${esc(s.balanceRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
           <div class="hint">${s.balanceRaw.trim() === '' ? 'Введите остаток на начало — без него календарь показывает только движение по сделкам' : fmtMln(opening).replace('+', '')}</div></div>
         <div class="field"><label>на дату</label>
           <div class="field-input${dateErr ? ' err' : ''}"><input type="date" id="calDate" max="${todayIso()}" value="${esc(s.date)}" ${ready ? '' : 'disabled'} /></div>
           ${dateErr ? `<div class="hint err">${dateErr}</div>` : stale ? `<div class="hint warn-text">Остаток введён ${ddmm(s.date)} — проверьте, актуален ли он</div>` : ''}</div>
       </div>
       <div class="field"><label>Лимит кредитной линии, ₸</label>
-        <div class="field-input${limitErr ? ' err' : ''}"><input type="number" inputmode="decimal" min="0" id="calLimit" value="${esc(s.limitRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
+        <div class="field-input${limitErr ? ' err' : ''}"><input type="text" autocomplete="off" inputmode="decimal" min="0" id="calLimit" value="${esc(s.limitRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
         <div class="hint${limitErr ? ' err' : ''}">${limitErr || (s.limitRaw.trim() === '' ? 'Одобренный банком лимит. Пусто — 0: любой минус будет «за лимитом»' : fmtMln(limit).replace('+', ''))}</div></div>
       ${ready ? `<div class="hint">${saveNote}</div>` : ''}
     </div>`;
@@ -1061,7 +1061,7 @@ function fmtMln(v) {
   const m = Math.round(Math.abs(v) / 1e5) / 10;
   return (v < 0 ? '−' : '+') + new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(m) + ' млн ₸';
 }
-const normDelay = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
+const normDelay = (v) => { const n = Math.floor(parseNum(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
 
 // d — сделка в форме строки deals (inputs, currency, supply_date, destination, buyer_terms, prepay_pct, payment_delay_days).
 // k — курс валюты сделки в тенге. Возвращает { payments: [{date, label, kzt, cur}], missing } .
@@ -1206,12 +1206,12 @@ function dealDatesView() {
       <div class="deal-meta" style="margin-bottom:12px">${fmt(inp.volume || 0)} т · ${cur}${d.confirmed_at ? ' · подтверждена финансистом' : ''}</div>
       <div class="field"><label>Дата поставки</label><div class="field-input"><input type="date" id="ddSupply" value="${esc(f.supplyDate)}" /></div>
         <div class="hint">В этот день — оплата поставщику, логистика и хранение</div></div>
-      <div class="field"><label>Задержка оплаты покупателя, дней</label><div class="field-input"><input type="number" inputmode="numeric" min="0" step="1" id="ddDelay" value="${esc(f.delayRaw)}" /><span class="suffix">дней</span></div>
+      <div class="field"><label>Задержка оплаты покупателя, дней</label><div class="field-input"><input type="text" autocomplete="off" inputmode="numeric" min="0" step="1" id="ddDelay" value="${esc(f.delayRaw)}" /><span class="suffix">дней</span></div>
         <div class="hint">Сдвигает поступление от покупателя. Отрицательное или пустое — считается 0</div></div>
       <div class="field"><label>Условия оплаты</label>${ddSeg('buyerTerms', [['after_receipt', '100% через 7 дн. после получения'], ['prepay_scans', 'Предоплата + остаток по сканам']])}</div>
       ${f.buyerTerms === 'prepay_scans' ? `
         <div class="field"><label>Предоплата</label>
-          <div class="field-input${pv ? '' : ' err'}"><input type="number" inputmode="decimal" id="ddPrepay" min="1" max="99" value="${Number.isFinite(f.prepayPct) ? f.prepayPct : ''}" /><span class="suffix">%</span></div>
+          <div class="field-input${pv ? '' : ' err'}"><input type="text" autocomplete="off" inputmode="decimal" id="ddPrepay" min="1" max="99" value="${Number.isFinite(f.prepayPct) ? f.prepayPct : ''}" /><span class="suffix">%</span></div>
           <div class="hint${pv ? '' : ' err'}">${pv ? 'Остаток — через 3 дня после поставки, по сканам документов' : 'Предоплата — от 1 до 99%'}</div></div>` : ''}
       <div class="field"><label>Направление</label>${ddSeg('destination', [['', 'Не выбрано'], ['eu', 'Европа'], ['tr', 'Турция'], ['cn', 'Китай']])}
         <div class="hint${dd.errDest ? ' err' : ''}">${dd.errDest ? 'Укажите направление — сделка подтверждена финансистом' : 'Срок доставки: Европа 18 дн., Турция 9, Китай 11'}</div></div>
@@ -1256,7 +1256,7 @@ function saveFormHtml() {
       <div class="field"><label>Условия оплаты покупателя</label>${seg('buyerTerms', [['after_receipt', '100% через 7 дн. после получения'], ['prepay_scans', 'Предоплата + остаток по сканам']])}</div>
       ${state.buyerTerms === 'prepay_scans' ? `
         <div class="field"><label>Предоплата</label>
-          <div class="field-input${prepayValid() ? '' : ' err'}"><input type="number" inputmode="decimal" id="prepayPct" min="1" max="99" value="${Number.isFinite(state.prepayPct) ? state.prepayPct : ''}" /><span class="suffix">%</span></div>
+          <div class="field-input${prepayValid() ? '' : ' err'}"><input type="text" autocomplete="off" inputmode="decimal" id="prepayPct" min="1" max="99" value="${Number.isFinite(state.prepayPct) ? state.prepayPct : ''}" /><span class="suffix">%</span></div>
           <div class="hint${prepayValid() ? '' : ' err'}">${prepayValid() ? 'Остаток — после сканов документов об отправке' : 'Предоплата — от 1 до 99%'}</div></div>` : ''}
       ${auth.user ? `
         <button class="primary-btn" id="saveDeal">${editing ? '💾 Сохранить изменения' : '💾 Сохранить сделку'}</button>
@@ -1432,7 +1432,7 @@ function attachListeners() {
 
   NUM_FIELDS.forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.addEventListener('input', (e) => { state[id] = Number(e.target.value) || 0; renderKeepFocus(); });
+    if (el) el.addEventListener('input', (e) => { state[id] = parseNum(e.target.value) || 0; renderKeepFocus(); });
   });
   document.querySelectorAll('[data-view]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1478,7 +1478,7 @@ function attachListeners() {
   const ddl = document.getElementById('ddDelay');
   if (ddl) ddl.addEventListener('input', (e) => { dd.form.delayRaw = e.target.value; renderKeepFocus(); });
   const ddp = document.getElementById('ddPrepay');
-  if (ddp) ddp.addEventListener('input', (e) => { dd.form.prepayPct = e.target.value === '' ? NaN : Number(e.target.value); renderKeepFocus(); });
+  if (ddp) ddp.addEventListener('input', (e) => { dd.form.prepayPct = e.target.value === '' ? NaN : parseNum(e.target.value); renderKeepFocus(); });
   // календарь: пересчёт на каждый ввод (ФТ-19), сохранение в аккаунт — по завершении ввода
   [['calBalance', 'balanceRaw'], ['calLimit', 'limitRaw']].forEach(([id, key]) => {
     const el = document.getElementById(id);
@@ -1504,10 +1504,10 @@ function attachListeners() {
   });
   bindDateInput('supplyDate', (v) => { state.supplyDate = v; }, () => {});
   const pp = document.getElementById('prepayPct');
-  if (pp) pp.addEventListener('input', (e) => { state.prepayPct = e.target.value === '' ? NaN : Number(e.target.value); renderKeepFocus(); });
+  if (pp) pp.addEventListener('input', (e) => { state.prepayPct = e.target.value === '' ? NaN : parseNum(e.target.value); renderKeepFocus(); });
 
   const mr = document.getElementById('manualRate');
-  if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = Number(e.target.value) || 0; renderKeepFocus(); });
+  if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = parseNum(e.target.value) || 0; renderKeepFocus(); });
 }
 
 // Поле даты: пока набирают день, месяц и год, браузер на каждую цифру шлёт промежуточную
@@ -1539,15 +1539,21 @@ function renderKeepFocus() {
   const activeId = active && active.id;
   let selStart = null, selEnd = null;
   try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (e) {}
+  // текст поля как набран («12,», «0.», пусто) — иначе перерисовка подставит число и съест запятую
+  const rawText = active && active.tagName === 'INPUT' && (active.type === 'text' || active.type === 'email') ? active.value : null;
   render();
   if (activeId) {
     const el = document.getElementById(activeId);
     if (el && el.tagName === 'INPUT') {
+      if (rawText != null && el.type === active.type) el.value = rawText;
       el.focus();
       try { el.setSelectionRange(selStart, selEnd); } catch (e) {}
     }
   }
 }
+
+// Число из поля ввода: пробелы убираем, запятая = точка («12,5» → 12.5)
+function parseNum(v) { return Number(String(v).replace(/[\s ]/g, '').replace(',', '.')); }
 
 render();
 loadRates();
