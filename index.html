@@ -163,6 +163,21 @@
   .deal-profit { font-size: 13.5px; font-weight: 700; font-family: 'DM Mono', monospace; }
   .del-btn { background: transparent; border: 1px solid #2a3a50; color: #6a8aaa; border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer; }
   .del-btn.yes { border-color: #cc3333; color: #ff6666; }
+  .deal-item { border-bottom: 1px solid #0f2540; padding-bottom: 10px; }
+  .deal-item .deal-row { border-bottom: none; padding-bottom: 4px; }
+  .deal-filter { margin: 4px 0 6px; }
+  .deal-filter button { font-size: 11px; }
+  .deal-status-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .deal-status { font-size: 11px; line-height: 1.4; }
+  .deal-status.ok { color: #00d4aa; }
+  .deal-status.wait { color: #8a9bb0; }
+  .deal-status.warn { color: #f0b429; }
+  .confirm-box { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #c8d8e8; cursor: pointer; white-space: nowrap; }
+  .confirm-box input { width: 16px; height: 16px; accent-color: #00a86b; cursor: pointer; }
+  .confirm-box.busy { opacity: .6; }
+  .deal-ask { margin-top: 8px; padding: 8px 10px; border: 1px solid #2a3a50; border-radius: 8px; font-size: 11.5px; color: #c8d8e8; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .deal-ask.warn { border-color: #6b5210; color: #f0b429; }
+  .deal-ask span { display: flex; gap: 6px; }
   .pl-row .label small { color: #4a6a8a; font-size: 10.5px; font-family: 'DM Mono', monospace; }
   .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 50; padding: 11px 16px; border-radius: 10px; font-size: 13px; max-width: 90%; box-shadow: 0 6px 24px #0008; }
   .toast.ok { background: #0a2a1a; border: 1px solid #00a86b; color: #8affd0; }
@@ -567,7 +582,14 @@ const sb = (window.supabase && window.supabase.createClient)
   : null;
 
 const auth = { user: null, emailSent: '', busy: false, error: '' };
-const deals = { list: [], loading: false, error: '', loaded: false, confirmDelete: null };
+const deals = {
+  list: [], loading: false, error: '', loaded: false, confirmDelete: null,
+  // фильтр «Мои сделки» помнится до конца сессии вкладки (ФТ-9)
+  filter: (() => { try { return sessionStorage.getItem('agro-deals-filter') || 'all'; } catch (e) { return 'all'; } })(),
+  confirmUnconfirm: null, // id сделки, у которой спрашиваем «Снять подтверждение?»
+  needDest: null,         // id сделки, у которой показываем «Укажите направление»
+  saving: {},             // id → идёт сохранение галочки
+};
 let toast = null;
 
 function showToast(text, kind = 'ok') {
@@ -677,6 +699,55 @@ async function deleteDeal(id) {
   showToast('Сделка удалена');
 }
 
+function setDealsFilter(f) {
+  deals.filter = f;
+  try { sessionStorage.setItem('agro-deals-filter', f); } catch (e) {}
+  render();
+}
+
+// Галочка «Подтверждено финансистом» (ФТ-7, 7а, 8). Доступ к строке проверяет RLS на сервере.
+async function setConfirmed(id, on) {
+  const d = deals.list.find(x => x.id === id);
+  if (!d || deals.saving[id]) return;
+  deals.confirmUnconfirm = null;
+  if (on && !d.destination) { deals.needDest = id; render(); return; }
+  deals.needDest = null;
+  const prev = d.confirmed_at;
+  d.confirmed_at = on ? new Date().toISOString() : null; // сразу показываем, при ошибке вернём
+  deals.saving[id] = true;
+  render();
+  let data = null, error = null;
+  try {
+    ({ data, error } = await sb.from('deals').update({ confirmed_at: d.confirmed_at }).eq('id', id).select('id, confirmed_at').maybeSingle());
+  } catch (e) { error = e; }
+  delete deals.saving[id];
+  if (error || !data) {
+    d.confirmed_at = prev;
+    render();
+    return showToast('Не сохранилось: ' + (error ? error.message : 'сделка не найдена'), 'err');
+  }
+  d.confirmed_at = data.confirmed_at;
+  if (!on) showToast(`«${d.title}» ждёт подтверждения — в календарь не входит`);
+  else if (!d.supply_date) showToast('Подтверждена, но в календарь не попадёт: нет даты поставки');
+  else showToast(`«${d.title}» подтверждена финансистом`);
+}
+
+// Пока нет экрана «Дата и условия оплаты» (шаг 4) — открываем сделку в калькуляторе на блоке календаря
+function openDealDates(id) {
+  deals.needDest = null;
+  openDeal(id);
+  const card = document.getElementById('saveCard');
+  if (card) card.scrollIntoView({ block: 'start' });
+}
+
+function dealStatus(d) {
+  const date = d.supply_date ? ' · поставка ' + d.supply_date.split('-').reverse().join('.') : '';
+  if (!d.destination) return { text: 'нет направления — подтвердить нельзя' + date, cls: 'warn' };
+  if (!d.confirmed_at) return { text: 'ждёт подтверждения — в календарь не входит' + date, cls: 'wait' };
+  if (!d.supply_date) return { text: 'подтверждена · нет даты поставки — в календарь не входит', cls: 'warn' };
+  return { text: 'в календаре' + date, cls: 'ok' };
+}
+
 function newDeal() {
   Object.assign(state, DEFAULTS, CAL_DEFAULTS);
   state.editingId = null; state.editingTitle = ''; state.editingCurrency = null; state.editingFxRate = null; state.dealTitle = ''; state.dealCrop = '';
@@ -713,36 +784,60 @@ function saveFormHtml() {
 
 function dealsView() {
   if (!deals.loaded && !deals.loading) setTimeout(loadDeals, 0);
+  const total = deals.list.length;
+  const nConfirmed = deals.list.filter(d => d.confirmed_at).length;
+  const nPending = total - nConfirmed;
+  const shown = deals.filter === 'pending' ? deals.list.filter(d => !d.confirmed_at)
+    : deals.filter === 'confirmed' ? deals.list.filter(d => d.confirmed_at)
+    : deals.list;
   let rows;
   if (deals.loading && !deals.list.length) rows = '<div class="empty">Загрузка…</div>';
   else if (deals.error) rows = `<div class="warning">Ошибка: ${esc(deals.error)}</div>`;
   else if (!deals.list.length) rows = '<div class="empty">Пока нет сохранённых сделок.<br>Посчитайте сделку в калькуляторе и нажмите «Сохранить сделку».</div>';
-  else rows = deals.list.map(d => {
+  else if (!shown.length) rows = `<div class="empty">${deals.filter === 'pending' ? 'Все сделки подтверждены финансистом' : 'Подтверждённых сделок пока нет'}</div>`;
+  else rows = shown.map(d => {
     const sym = (CUR[d.currency] || CUR.USD).sym;
     const p = Number(d.net_profit) || 0;
     const date = new Date(d.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const inp = d.inputs || {};
     const confirming = deals.confirmDelete === d.id;
+    const st = dealStatus(d);
+    const checked = !!d.confirmed_at;
+    let extra = '';
+    if (deals.confirmUnconfirm === d.id) extra = `
+      <div class="deal-ask">Сделка уйдёт из платёжного календаря. Снять подтверждение?
+        <span><button class="del-btn yes" data-unconf-yes="${d.id}">Снять</button><button class="del-btn" data-unconf-no="1">Отмена</button></span></div>`;
+    else if (deals.needDest === d.id) extra = `
+      <div class="deal-ask warn">Укажите направление — без него сделку нельзя подтвердить.
+        <span><button class="del-btn" data-dates="${d.id}">Указать направление</button></span></div>`;
     return `
-      <div class="deal-row">
-        <div class="deal-main" data-open="${d.id}">
-          <div class="deal-title">${esc(d.title)}</div>
-          <div class="deal-meta">${date}${inp.crop ? ' · ' + esc(inp.crop) : ''} · ${fmt(inp.volume || 0)} т · ${d.currency}</div>
+      <div class="deal-item">
+        <div class="deal-row">
+          <div class="deal-main" data-open="${d.id}">
+            <div class="deal-title">${esc(d.title)}</div>
+            <div class="deal-meta">${date}${inp.crop ? ' · ' + esc(inp.crop) : ''} · ${fmt(inp.volume || 0)} т · ${d.currency}</div>
+          </div>
+          <div class="deal-nums" data-open="${d.id}">
+            <div class="deal-profit" style="color:${p > 0 ? '#00d4aa' : '#ff6666'}">${p > 0 ? '+' : ''}${sym}${fmt(p)}</div>
+            <div class="deal-meta">ROI ${fmtPct(Number(d.roi) || 0)}%</div>
+          </div>
+          ${confirming
+            ? `<button class="del-btn yes" data-del-yes="${d.id}">Удалить</button><button class="del-btn" data-del-no="1">Отмена</button>`
+            : `<button class="del-btn" data-del="${d.id}" title="Удалить">✕</button>`}
         </div>
-        <div class="deal-nums" data-open="${d.id}">
-          <div class="deal-profit" style="color:${p > 0 ? '#00d4aa' : '#ff6666'}">${p > 0 ? '+' : ''}${sym}${fmt(p)}</div>
-          <div class="deal-meta">ROI ${fmtPct(Number(d.roi) || 0)}%</div>
+        <div class="deal-status-row">
+          <span class="deal-status ${st.cls}">${esc(st.text)}</span>
+          <label class="confirm-box${deals.saving[d.id] ? ' busy' : ''}"><input type="checkbox" data-confirm="${d.id}" ${checked ? 'checked' : ''} ${deals.saving[d.id] ? 'disabled' : ''}/> Подтверждено финансистом</label>
         </div>
-        ${confirming
-          ? `<button class="del-btn yes" data-del-yes="${d.id}">Удалить</button><button class="del-btn" data-del-no="1">Отмена</button>`
-          : `<button class="del-btn" data-del="${d.id}" title="Удалить">✕</button>`}
+        ${extra}
       </div>`;
   }).join('');
 
-  const total = deals.list.length;
+  const fbtn = (key, label, n) => `<button class="${deals.filter === key ? 'active' : ''}" data-dfilter="${key}">${label} · ${n}</button>`;
   return `
     <div class="card">
       <div class="section-title"><span>📋 Мои сделки${total ? ' · ' + total : ''}</span><div class="line"></div></div>
+      ${total ? `<div class="seg deal-filter">${fbtn('all', 'Все', total)}${fbtn('pending', 'Ждут подтверждения', nPending)}${fbtn('confirmed', 'Подтверждены', nConfirmed)}</div>` : ''}
       ${rows}
       <button class="primary-btn" id="goNewDeal" style="margin-top:14px">＋ Новая сделка</button>
     </div>
@@ -866,6 +961,17 @@ function attachListeners() {
   document.querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', () => { deals.confirmDelete = el.dataset.del; render(); }));
   document.querySelectorAll('[data-del-yes]').forEach(el => el.addEventListener('click', () => deleteDeal(el.dataset.delYes)));
   document.querySelectorAll('[data-del-no]').forEach(el => el.addEventListener('click', () => { deals.confirmDelete = null; render(); }));
+  document.querySelectorAll('[data-dfilter]').forEach(el => el.addEventListener('click', () => setDealsFilter(el.dataset.dfilter)));
+  document.querySelectorAll('[data-confirm]').forEach(el => el.addEventListener('change', (e) => {
+    const id = el.dataset.confirm;
+    if (e.target.checked) return setConfirmed(id, true);
+    // снятие — только после вопроса (ФТ-8): пока галочку оставляем
+    e.target.checked = true;
+    deals.needDest = null; deals.confirmUnconfirm = id; render();
+  }));
+  document.querySelectorAll('[data-unconf-yes]').forEach(el => el.addEventListener('click', () => setConfirmed(el.dataset.unconfYes, false)));
+  document.querySelectorAll('[data-unconf-no]').forEach(el => el.addEventListener('click', () => { deals.confirmUnconfirm = null; render(); }));
+  document.querySelectorAll('[data-dates]').forEach(el => el.addEventListener('click', () => openDealDates(el.dataset.dates)));
   ['dealTitle', 'dealCrop'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', (e) => { state[id] = e.target.value; });
