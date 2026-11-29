@@ -1397,8 +1397,7 @@ function attachListeners() {
     if (btn.dataset.ddseg === 'destination' && btn.dataset.val) dd.errDest = false;
     render();
   }));
-  const dds = document.getElementById('ddSupply');
-  if (dds) dds.addEventListener('change', (e) => { dd.form.supplyDate = e.target.value; render(); });
+  bindDateInput('ddSupply', (v) => { dd.form.supplyDate = v; }, () => renderKeepFocus());
   const ddl = document.getElementById('ddDelay');
   if (ddl) ddl.addEventListener('input', (e) => { dd.form.delayRaw = e.target.value; renderKeepFocus(); });
   const ddp = document.getElementById('ddPrepay');
@@ -1414,8 +1413,7 @@ function attachListeners() {
       renderKeepFocus();
     });
   });
-  const cd = document.getElementById('calDate');
-  if (cd) cd.addEventListener('change', (e) => { cal.s.date = e.target.value; saveCalSettings(); });
+  bindDateInput('calDate', (v) => { cal.s.date = v; }, saveCalSettings);
   on('calRetry', loadCalendar);
   on('ddSave', ddSave);
   on('ddCancel', () => ddTryLeave(dd.from));
@@ -1433,6 +1431,26 @@ function attachListeners() {
 
   const mr = document.getElementById('manualRate');
   if (mr) mr.addEventListener('input', (e) => { fx.manual[state.currency] = Number(e.target.value) || 0; renderKeepFocus(); });
+}
+
+// Поле даты: пока набирают год, браузер шлёт промежуточные даты (0002-…, 0020-…).
+// Перерисовка пересоздаёт поле и сбивает ввод, поэтому применяем дату, когда год набран
+// полностью (через паузу) или когда поле теряет фокус. Пустое значение — сразу.
+function bindDateInput(id, set, commit) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  let timer = null, pending = false;
+  const apply = () => { clearTimeout(timer); if (!pending) return; pending = false; commit(); };
+  el.addEventListener('change', (e) => {
+    const v = e.target.value;
+    set(v);
+    pending = true;
+    clearTimeout(timer);
+    const y = Number(v.slice(0, 4));
+    if (!v) apply();
+    else if (y >= 1900 && y <= 2100) timer = setTimeout(apply, 700);
+  });
+  el.addEventListener('blur', apply);
 }
 
 function renderKeepFocus() {
