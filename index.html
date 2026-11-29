@@ -672,8 +672,32 @@ function toastHtml() {
   return toast ? `<div class="toast ${toast.kind}">${esc(toast.text)}</div>` : '';
 }
 
+// После входа возвращаемся на экран, где попросили войти (раздел 8: «после входа возврат в календарь»).
+// localStorage, а не sessionStorage: ссылка из письма может открыться в новой вкладке.
+const RETURN_KEY = 'agro-return-view';
+function rememberReturnView() {
+  const v = state.view === 'dealDates' ? 'deals' : state.view;
+  if (v === 'calendar' || v === 'deals') store.set(RETURN_KEY, { view: v, at: Date.now() });
+  else try { localStorage.removeItem(RETURN_KEY); } catch (e) {}
+}
+function takeReturnView() {
+  const r = store.get(RETURN_KEY);
+  try { localStorage.removeItem(RETURN_KEY); } catch (e) {}
+  return r && Date.now() - r.at < 3600 * 1000 ? r.view : null; // не старше часа
+}
+// Сессия истекла или недействительна — ответ PostgREST 401 / JWT
+const isAuthError = (e) => !!e && (e.code === 'PGRST301' || e.status === 401 || /jwt/i.test(e.message || ''));
+async function onSessionExpired() {
+  rememberReturnView();
+  try { if (sb) await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
+  auth.user = null; deals.list = []; deals.loaded = false; cal.status = 'idle';
+  render();
+  showToast('Сессия истекла — войдите снова', 'err');
+}
+
 async function signInGoogle() {
   if (!sb) return showToast('Нет связи с сервером входа', 'err');
+  rememberReturnView();
   const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
   if (error) showToast('Google: ' + error.message, 'err');
 }
@@ -682,6 +706,7 @@ async function signInEmail(email) {
   if (!sb) return showToast('Нет связи с сервером входа', 'err');
   email = (email || '').trim();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showToast('Проверьте адрес почты', 'err');
+  rememberReturnView();
   auth.busy = true; auth.error = ''; render();
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
   auth.busy = false;
@@ -878,6 +903,11 @@ function buildCalendar(list, opening, startIso, limit, rateOf) {
 
 async function loadCalendar() {
   if (!sb || !auth.user) return;
+  // сессии на устройстве нет (вышли в другой вкладке, удалили) — на вход, потом обратно в календарь
+  try {
+    const { data } = await sb.auth.getSession();
+    if (!data.session) { onSessionExpired(); return; }
+  } catch (e) {}
   const seq = ++cal.loadSeq;
   if (cal.ctrl) cal.ctrl.abort();
   const ctrl = new AbortController();
@@ -911,6 +941,7 @@ async function loadCalendar() {
   } catch (e) {
     if (seq !== cal.loadSeq) return;
     clearTimeout(cal.slowTimer);
+    if (isAuthError(e)) { onSessionExpired(); return; }
     cal.status = 'error'; cal.error = e.message || String(e);
   }
   render();
@@ -1037,7 +1068,7 @@ function heavyWeekHtml(res, limit, rateNote) {
           <div class="cal-axis">${axis}</div>
         </div>
       </div>
-      <div class="heavy-note">Остаток на конец недели по подтверждённым сделкам. Зелёный — в плюсе, янтарный — в кредите, красный — за лимитом.</div>
+      <div class="heavy-note">Остаток на конец недели по подтверждённым сделкам. Зелёный — в плюсе, янтарный — в кредите, красный — за лимитом. Будущие поступления — по курсу НБ РК на сегодня: при смене курса минус может появиться или исчезнуть без изменений в сделках.</div>
     </div>`;
 }
 
@@ -1175,7 +1206,7 @@ function calendarView() {
       <div class="section-title"><span>🏦 Остаток и кредитная линия</span><div class="line"></div></div>
       <div class="row2">
         <div class="field"><label>Остаток на начало, ₸</label>
-          <div class="field-input"><input type="text" autocomplete="off" inputmode="decimal" id="calBalance" value="${esc(s.balanceRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
+          <div class="field-input"><input type="text" autocomplete="off" inputmode="text" id="calBalance" value="${esc(s.balanceRaw)}" ${ready ? '' : 'disabled'} placeholder="0" /></div>
           <div class="hint">${s.balanceRaw.trim() === '' ? 'Введите остаток на начало — без него календарь показывает только движение по сделкам' : fmtMln(opening).replace('+', '')}</div></div>
         <div class="field"><label>на дату</label>
           <div class="field-input${dateErr ? ' err' : ''}"><input type="date" id="calDate" max="${todayIso()}" value="${esc(s.date)}" ${ready ? '' : 'disabled'} /></div>
@@ -1645,7 +1676,7 @@ function dealsView() {
           <label class="confirm-box${deals.saving[d.id] ? ' busy' : ''}"><input type="checkbox" data-confirm="${d.id}" ${checked ? 'checked' : ''} ${deals.saving[d.id] ? 'disabled' : ''}/> Подтверждено финансистом</label>
         </div>
         <div class="deal-actions">
-          <button class="del-btn" data-dates="${d.id}">📅 Дата и условия оплаты</button>
+          <button class="del-btn" data-dates="${d.id}">${d.confirmed_at && !d.supply_date ? '📅 Указать дату' : '📅 Дата и условия оплаты'}</button>
           <button class="del-btn" data-open="${d.id}">🧮 Открыть расчёт</button>
         </div>
         ${extra}
@@ -1725,7 +1756,7 @@ async function initAuth() {
   }
   if (CAME_FROM_AUTH) {
     history.replaceState(null, '', location.pathname);
-    if (auth.user) { state.view = 'profile'; showToast('Вы вошли'); }
+    if (auth.user) { state.view = takeReturnView() || 'profile'; showToast('Вы вошли'); }
     else if (AUTH_FAILED) showToast('Вход не удался', 'err');
   }
   render();
@@ -1737,7 +1768,7 @@ async function initAuth() {
       const { data: u } = await sb.auth.getUser();
       if (u && u.user) auth.user = u.user;
       auth.emailSent = '';
-      if (prev !== auth.user.id) { deals.loaded = false; cal.status = 'idle'; if (state.view === 'login') state.view = 'profile'; }
+      if (prev !== auth.user.id) { deals.loaded = false; cal.status = 'idle'; if (state.view === 'login') state.view = takeReturnView() || 'profile'; }
     }
     renderKeepFocus();
   });
