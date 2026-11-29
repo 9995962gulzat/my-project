@@ -235,6 +235,13 @@
   .cd-st.wait { background: #2a2210; color: #f0b429; }
   .cd-delay { color: #ff9b6b; }
   .warn-inline { color: #f0b429; }
+  .state-title { font-size: 15px; font-weight: 600; color: #e8f4ff; margin-bottom: 8px; }
+  .state-err { border-color: #663322; }
+  .stale-banner { background: #2a0f0f; border-color: #cc3333; }
+  .stale-banner b { color: #ff9b9b; font-size: 13px; }
+  .skel { height: 14px; border-radius: 6px; margin: 10px 0; background: linear-gradient(90deg, #12253a 25%, #1b3550 50%, #12253a 75%); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; }
+  @keyframes skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .del-btn:disabled { opacity: .45; cursor: not-allowed; }
   .fx-risk { font-size: 11px; margin-top: 4px; }
   .fx-risk.down { color: #ff6b6b; }
   .fx-risk.up { color: #8ab4ff; }
@@ -775,7 +782,27 @@ const cal = {
   saveState: null,           // null — ещё не сохраняли | 'saving' | 'saved' | 'error'
   saveSeq: 0,
   sel: null,                 // начало выбранной недели (разбивка открыта)
+  // загрузка (6.2, 7.4)
+  loadSeq: 0, ctrl: null, slow: false, slowTimer: null,
+  // курсы вручную (ФТ-22): только на этой странице, в сделки не сохраняются
+  manual: {}, manualOpen: false, manualIn: {}, manualErr: {},
+  // последний календарь на устройстве (ФТ-23)
+  stale: false, snap: null, lastSnapJson: '',
 };
+
+const SNAP_KEY = 'agro-cal-last';
+function readSnapshot() {
+  const s = store.get(SNAP_KEY);
+  return s && auth.user && s.userId === auth.user.id ? s : null; // только свой календарь
+}
+// Курс для календаря: снимок → ручной → НБ РК (свежий или сохранённый на устройстве)
+function calRate(cur) {
+  if (cal.stale && cal.snap) return (cal.snap.rates || {})[cur] || 0;
+  if (cal.manual[cur] > 0) return cal.manual[cur];
+  return fx.rates[cur] || 0;
+}
+const calDealsList = () => cal.stale && cal.snap ? cal.snap.deals : deals.list;
+const fmtStamp = (iso) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 function todayIso() {
   const d = new Date();
@@ -844,15 +871,26 @@ function buildCalendar(list, opening, startIso, limit, rateOf) {
 
 async function loadCalendar() {
   if (!sb || !auth.user) return;
-  cal.status = 'loading'; cal.error = ''; render();
-  loadRates(); // свежий курс при каждом открытии (ФТ-21); перерисует сам
+  const seq = ++cal.loadSeq;
+  if (cal.ctrl) cal.ctrl.abort();
+  const ctrl = new AbortController();
+  cal.ctrl = ctrl;
+  cal.status = 'loading'; cal.error = ''; cal.slow = false; cal.stale = false; cal.manualOpen = false;
+  if (!cal.s.date) { const snap = readSnapshot(); if (snap) cal.s = Object.assign({}, snap.s); } // поля — из сохранённых
+  clearTimeout(cal.slowTimer);
+  cal.slowTimer = setTimeout(() => { if (seq === cal.loadSeq && cal.status === 'loading') { cal.slow = true; render(); } }, 10000);
+  render();
   try {
     const [dr, sr] = await Promise.all([
-      sb.from('deals').select('*').order('created_at', { ascending: false }),
-      sb.from('calendar_settings').select('*').maybeSingle(),
+      sb.from('deals').select('*').order('created_at', { ascending: false }).abortSignal(ctrl.signal),
+      sb.from('calendar_settings').select('*').abortSignal(ctrl.signal).maybeSingle(),
+      loadRates(), // свежий курс при каждом открытии (ФТ-21)
     ]);
+    if (seq !== cal.loadSeq) return; // отменили или запустили заново
+    clearTimeout(cal.slowTimer);
     const err = dr.error || sr.error;
     if (err) throw err;
+    if (fx.status === 'ok') cal.manual = {}; // свежий курс есть — ручные больше не нужны
     deals.list = dr.data || []; deals.loaded = true;
     const s = sr.data;
     cal.s = {
@@ -864,9 +902,58 @@ async function loadCalendar() {
     cal.saveState = s ? 'saved' : null;
     cal.status = 'ready';
   } catch (e) {
+    if (seq !== cal.loadSeq) return;
+    clearTimeout(cal.slowTimer);
     cal.status = 'error'; cal.error = e.message || String(e);
   }
   render();
+}
+
+function cancelCalendarLoad() {
+  cal.loadSeq++; // ответы этой загрузки больше не нужны
+  if (cal.ctrl) cal.ctrl.abort();
+  clearTimeout(cal.slowTimer);
+  cal.status = 'error'; cal.error = 'Загрузка отменена';
+  render();
+}
+
+function openStaleCalendar() {
+  const snap = readSnapshot();
+  if (!snap) return;
+  cal.snap = snap; cal.stale = true; cal.s = Object.assign({}, snap.s); cal.status = 'ready';
+  render();
+}
+
+function applyManualRates(curs) {
+  const vals = {}, errs = {};
+  for (const c of curs) {
+    const el = document.getElementById('calMan' + c);
+    const raw = el ? el.value : (cal.manualIn[c] ?? '');
+    cal.manualIn[c] = raw;
+    const n = parseNum(raw);
+    if (String(raw).trim() === '' || !(n > 0)) errs[c] = true; else vals[c] = n;
+  }
+  cal.manualErr = errs;
+  if (Object.keys(errs).length) { render(); return; }
+  cal.manual = vals; cal.manualOpen = false;
+  render();
+}
+
+async function reloadCalendarRate() {
+  await loadRates();
+  if (fx.status !== 'ok') showToast('Курс НБ РК не загрузился — расчёт по курсу на ' + (fx.date || 'устройстве'), 'err');
+  else { cal.manual = {}; render(); }
+}
+
+// после каждого успешного построения — на устройство (ФТ-23)
+function saveSnapshot() {
+  const rates = {};
+  for (const c of Object.keys(CUR)) if (calRate(c)) rates[c] = calRate(c);
+  const body = { userId: auth.user.id, deals: deals.list, s: cal.s, rates, rateDate: fx.date, manual: Object.keys(cal.manual).length > 0 };
+  const json = JSON.stringify(body);
+  if (json === cal.lastSnapJson) return;
+  cal.lastSnapJson = json;
+  store.set(SNAP_KEY, Object.assign(body, { savedAt: new Date().toISOString() }));
 }
 
 async function saveCalSettings() {
@@ -931,7 +1018,7 @@ function heavyWeekHtml(res, limit, rateNote) {
       <div class="chips"><span class="chip">Недель в минусе: ${neg}</span><span class="chip${over ? ' bad' : ''}">За лимитом: ${over}</span></div>
       <div class="heavy-note">ⓘ Учтены только платежи по сделкам. Расходы вне сделок — зарплаты, налоги, аренда — не учитываются: реальный остаток будет ниже.</div>
       <button class="del-btn heavy-btn" data-week-open="${heavy.start}">Платежи этой недели</button>
-      ${rateNote ? `<div class="heavy-note">Курс НБ РК${fx.date ? ' на ' + esc(fx.date) : ''}: ${rateNote}</div>` : ''}
+      <div class="heavy-note">${rateNote}</div>
 
       <div class="cal-chart-scroll">
         <div class="cal-chart" style="--n:${n};min-width:${n * 34}px">
@@ -1032,15 +1119,15 @@ function weekDetailHtml(res, limit) {
     const cur = p.deal.currency || 'USD';
     return `<div class="pay-row">
       <div class="pay-date">${ddmm(p.date)}</div>
-      <div class="pay-lbl">${esc(p.deal.title)} — ${esc(lcFirst(p.label))}${c.crit.has(p) ? `<span class="crit"> · критичная оплата: без неё неделя ${critText}</span>` : ''}<small>${cur} · курс ${fmt2(fx.rates[cur] || 0)} ₸</small></div>
+      <div class="pay-lbl">${esc(p.deal.title)} — ${esc(lcFirst(p.label))}${c.crit.has(p) ? `<span class="crit"> · критичная оплата: без неё неделя ${critText}</span>` : ''}<small>${cur} · курс ${fmt2(calRate(cur))} ₸</small></div>
       <div class="pay-amt" style="color:${p.kzt > 0 ? '#00d4aa' : '#ff6b6b'}">${fmtMln(p.kzt)}</div>
     </div>`;
   }).join('');
 
   const dealIds = [...new Set(w.pays.map(p => p.deal.id))];
   const openBtns = dealIds.map(id => {
-    const d = deals.list.find(x => x.id === id);
-    return `<button class="del-btn" data-cal-open="${id}">Открыть «${esc(d ? d.title : '')}»</button>`;
+    const d = calDealsList().find(x => x.id === id);
+    return `<button class="del-btn" data-cal-open="${id}" ${cal.stale ? 'disabled' : ''}>Открыть «${esc(d ? d.title : '')}»</button>`;
   }).join('');
 
   return `
@@ -1074,7 +1161,7 @@ function calendarView() {
   const saveNote = cal.saveState === 'saving' ? 'сохраняем…'
     : cal.saveState === 'error' ? '<span style="color:#ff9b6b">не сохранено — расчёт только на этом устройстве</span>'
     : updated ? `обновлено ${updated}` : 'ещё не сохранено';
-  const ready = cal.status === 'ready';
+  const ready = cal.status === 'ready' && !cal.stale; // поля можно менять
 
   const settings = `
     <div class="card">
@@ -1093,22 +1180,67 @@ function calendarView() {
       ${ready ? `<div class="hint">${saveNote}</div>` : ''}
     </div>`;
 
-  if (cal.status === 'loading' || cal.status === 'idle') return settings + '<div class="card"><div class="empty">Загружаем сделки и курс НБ РК…</div></div>';
-  if (cal.status === 'error') return settings + `
+  // ── Загрузка ──
+  if (cal.status === 'loading' || cal.status === 'idle') return settings + `
     <div class="card">
-      <div class="warning">Не удалось загрузить сделки: ${esc(cal.error)}<br>Сами сделки не потеряны — сервер не ответил.</div>
-      <button class="ghost-btn" id="calRetry">Повторить</button>
+      <div class="state-title">Загружаем сделки и курс НБ РК…</div>
+      <div class="skel"></div><div class="skel" style="width:75%"></div><div class="skel" style="width:55%"></div>
+      ${cal.slow ? '<div class="hint warn-text">Долго грузится, проверьте связь</div>' : ''}
+      <button class="ghost-btn" id="calCancel">Отмена</button>
     </div>`;
 
-  const res = buildCalendar(deals.list, opening, startIso, limit, (cur) => fx.rates[cur] || 0);
-  if (!res.included.length) {
-    const pending = deals.list.filter(d => !d.confirmed_at).length;
+  // ── Ошибка сделок ──
+  if (cal.status === 'error') {
+    const snap = readSnapshot();
+    const cancelled = cal.error === 'Загрузка отменена';
+    return settings + `
+    <div class="card state-err">
+      <div class="state-title">${cancelled ? 'Загрузка отменена' : 'Не удалось загрузить сделки'}</div>
+      <div class="hint">${cancelled ? 'Календарь не построен.' : `Календарь не построен: без сделок нечего считать. Сами сделки не потеряны — сервер не ответил.<br><span style="color:#6a8aaa">${esc(cal.error)}</span>`}</div>
+      <button class="primary-btn" id="calRetry">Повторить</button>
+      ${snap ? `<button class="ghost-btn" id="calStaleOpen">Последний календарь (${fmtStamp(snap.savedAt)})</button>` : ''}
+    </div>`;
+  }
+
+  const list = calDealsList();
+  const included = list.filter(inCalendar);
+
+  // ── Пусто ──
+  if (!included.length) {
+    const pending = list.filter(d => !d.confirmed_at).length;
     return settings + `
       <div class="card">
-        <div class="empty">В календаре пока нет сделок<br>Календарь строится из сделок, подтверждённых финансистом, с датой поставки и направлением.${pending ? `<br>Ждут подтверждения: ${pending}` : ''}</div>
-        <button class="ghost-btn" data-view="deals">📋 Мои сделки</button>
+        <div class="state-title">В календаре пока нет сделок</div>
+        <div class="hint">Календарь строится из сделок, подтверждённых финансистом, с датой поставки.</div>
+        ${pending ? `<button class="link-btn" id="calPending" style="margin-top:10px">Ждут подтверждения: ${pending} →</button>` : ''}
+        <button class="primary-btn" id="calNewDeal">＋ Новая сделка</button>
+        <button class="ghost-btn" id="calSetDate">Указать дату в сделке</button>
       </div>`;
   }
+
+  // ── Ошибка курса: нет курса нужной валюты ни свежего, ни на устройстве ──
+  const needCurs = [...new Set(included.map(d => d.currency || 'USD'))];
+  const missing = needCurs.filter(c => !calRate(c));
+  if (missing.length && !cal.stale) {
+    const fields = ['USD', 'EUR'].concat(needCurs.includes('RUB') ? ['RUB'] : []);
+    return settings + `
+      <div class="card state-err">
+        <div class="state-title">Не удалось загрузить курс НБ РК</div>
+        <div class="hint">Поступления от покупателей в ${missing.join(', ')} нельзя перевести в тенге. Повторите или введите курсы вручную — они действуют до закрытия страницы и в сделки не сохраняются.</div>
+        <button class="primary-btn" id="calRetry">Повторить</button>
+        ${cal.manualOpen ? `
+          <div class="row2" style="margin-top:12px">
+            ${fields.map(c => `<div class="field"><label>${c}, ₸</label>
+              <div class="field-input${cal.manualErr[c] ? ' err' : ''}"><input type="text" autocomplete="off" inputmode="decimal" id="calMan${c}" data-man="${c}" value="${esc(cal.manualIn[c] ?? (calRate(c) || ''))}" /></div>
+              ${cal.manualErr[c] ? '<div class="hint err">Введите курс больше 0</div>' : ''}</div>`).join('')}
+          </div>
+          <button class="primary-btn" id="calManualApply" data-curs="${fields.join(',')}">Применить</button>`
+        : '<button class="ghost-btn" id="calManualOpen">Ввести курсы вручную</button>'}
+      </div>`;
+  }
+
+  const res = buildCalendar(list, opening, startIso, limit, calRate);
+  if (!cal.stale) saveSnapshot();
 
   const cell = (v, sign) => v ? (sign && v > 0 ? '+' : '') + fmtMlnPlain(v) : '—';
   const rows = res.weeks.map(w => {
@@ -1124,12 +1256,24 @@ function calendarView() {
       <td style="color:${color}">${label}</td>
     </tr>`;
   }).join('');
-  const rateNote = Object.keys(CUR).filter(c => res.included.some(d => (d.currency || 'USD') === c) && fx.rates[c])
-    .map(c => `${c} ${fmt2(fx.rates[c])} ₸`).join(', ');
+  const rateNote = needCurs.filter(c => calRate(c)).map(c => `${c} ${fmt2(calRate(c))} ₸`).join(' · ');
+  const manual = !cal.stale && Object.keys(cal.manual).length > 0;
+  const rateDate = cal.stale ? cal.snap.rateDate : fx.date;
+  let rateLine;
+  if (manual) rateLine = `Курс: ${rateNote} · введены вручную`;
+  else if (!cal.stale && fx.status !== 'ok') rateLine = `<span class="warn-text">Курс НБ РК на ${esc(rateDate || '—')} — свежий не загрузился</span>: ${rateNote} <button class="link-btn" id="calFxReload">Обновить</button>`;
+  else rateLine = `Курс НБ РК${rateDate ? ' на ' + esc(rateDate) : ''}: ${rateNote}${cal.stale && cal.snap.manual ? ' · введены вручную' : ''}`;
 
-  return settings + `
-    ${res.noRate.length ? `<div class="warning" style="margin-bottom:16px">Нет курса НБ РК для ${res.noRate.join(', ')} — сделки в этой валюте в календарь не вошли.</div>` : ''}
-    ${heavyWeekHtml(res, limit, rateNote)}
+  const staleBanner = cal.stale ? `
+    <div class="card state-err stale-banner">
+      <b>Сделки не загрузились — показан календарь на ${fmtStamp(cal.snap.savedAt)}</b>
+      <div class="hint">Изменения после этого времени не учтены. Не принимайте решения по кредиту по этим цифрам, пока сделки не загрузятся.</div>
+      <button class="primary-btn" id="calRetry">Повторить загрузку</button>
+    </div>` : '';
+
+  return staleBanner + settings + `
+    ${res.noRate.length ? `<div class="warning" style="margin-bottom:16px">Нет курса для ${res.noRate.join(', ')} — сделки в этой валюте в календарь не вошли.</div>` : ''}
+    ${heavyWeekHtml(res, limit, rateLine)}
     ${weekDetailHtml(res, limit)}
     <div class="card">
       <div class="section-title"><span>📅 По неделям · млн ₸</span><div class="line"></div></div>
@@ -1140,15 +1284,15 @@ function calendarView() {
         </table>
       </div>
       <div class="hint" style="margin-top:10px">Модель кредита упрощена: линия выбирается ровно на сумму минуса и сразу гасится из поступлений. Проценты и комиссии не считаются.</div>
-      <div class="hint">Будущие поступления — по курсу НБ РК на сегодня${fx.date ? ` (${esc(fx.date)})` : ''}${rateNote ? ': ' + rateNote : ''}. Лаборатория, проценты и расходы вне сделок не входят.</div>
+      <div class="hint">Будущие поступления — по курсу НБ РК на сегодня${rateDate ? ` (${esc(rateDate)})` : ''}${rateNote ? ': ' + rateNote : ''}${manual ? ', введены вручную' : ''}. Лаборатория, проценты и расходы вне сделок не входят.</div>
     </div>
-    ${calDealsHtml()}`;
+    ${calDealsHtml(list)}`;
 }
 
 // Курсовой риск (5.7): сноска, если курс валюты сделки с первого сохранения изменился на 2% и больше
 function fxRiskHtml(d) {
   const cur = d.currency || 'USD';
-  const k = fx.rates[cur], base = Number(d.fx_rate);
+  const k = calRate(cur), base = Number(d.fx_rate);
   if (!k || !base) return '';
   const ch = (k - base) / base * 100;
   if (Math.abs(ch) < 2) return '';
@@ -1159,8 +1303,8 @@ function fxRiskHtml(d) {
 }
 
 // Блок «Сделки в расчёте» (ФТ-17); галочки «Учитывать» нет (ФТ-20)
-function calDealsHtml() {
-  const list = deals.list.slice().sort((a, b) => (!!b.confirmed_at) - (!!a.confirmed_at));
+function calDealsHtml(all) {
+  const list = all.slice().sort((a, b) => (!!b.confirmed_at) - (!!a.confirmed_at));
   const rows = list.map(d => {
     const inp = d.inputs || {};
     const conf = !!d.confirmed_at;
@@ -1177,7 +1321,7 @@ function calDealsHtml() {
           <div class="cd-meta">${terms} · ${DEST_NAMES[d.destination] || '<span class="warn-inline">направление не выбрано</span>'}</div>
           ${fxRiskHtml(d)}
         </div>
-        <button class="del-btn" data-cal-open="${d.id}">${noDate ? 'Указать дату' : 'Открыть'}</button>
+        <button class="del-btn" data-cal-open="${d.id}" ${cal.stale ? 'disabled' : ''}>${noDate ? 'Указать дату' : 'Открыть'}</button>
       </div>`;
   }).join('');
   return `
@@ -1670,6 +1814,15 @@ function attachListeners() {
   });
   bindDateInput('calDate', (v) => { cal.s.date = v; }, saveCalSettings);
   on('calRetry', loadCalendar);
+  on('calCancel', cancelCalendarLoad);
+  on('calStaleOpen', openStaleCalendar);
+  on('calManualOpen', () => { cal.manualOpen = true; cal.manualErr = {}; render(); });
+  on('calManualApply', (e) => applyManualRates(e.currentTarget.dataset.curs.split(',')));
+  document.querySelectorAll('[data-man]').forEach(el => el.addEventListener('input', (e) => { cal.manualIn[el.dataset.man] = e.target.value; }));
+  on('calFxReload', reloadCalendarRate);
+  on('calPending', () => { deals.filter = 'pending'; try { sessionStorage.setItem('agro-deals-filter', 'pending'); } catch (e) {} deals.loaded = false; state.view = 'deals'; render(); window.scrollTo(0, 0); });
+  on('calSetDate', () => { deals.filter = 'all'; try { sessionStorage.setItem('agro-deals-filter', 'all'); } catch (e) {} deals.loaded = false; state.view = 'deals'; render(); window.scrollTo(0, 0); });
+  on('calNewDeal', () => { newDeal(); cal.sel = null; state.view = 'calc'; render(); window.scrollTo(0, 0); });
   document.querySelectorAll('[data-week]').forEach(el => el.addEventListener('click', () => toggleWeek(el.dataset.week)));
   document.querySelectorAll('[data-week-open]').forEach(el => el.addEventListener('click', () => openWeek(el.dataset.weekOpen)));
   on('weekClose', () => { cal.sel = null; render(); });
