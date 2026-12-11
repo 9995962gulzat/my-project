@@ -666,8 +666,13 @@ function showToast(text, kind = 'ok') {
   toast = { text, kind };
   renderKeepFocus();
   clearTimeout(showToast.t);
-  showToast.t = setTimeout(() => { toast = null; renderKeepFocus(); }, 3500);
+  showToast.t = setTimeout(() => { toast = null; renderKeepFocus(); }, kind === 'err' ? 7000 : 3500); // ошибку успеть прочитать
 }
+// Неудачное сохранение: без сети — понятный текст, иначе — текст ошибки сервера.
+// supabase-js без сети не бросает исключение, а возвращает error с «Failed to fetch» (Chrome) / «Load failed» (Safari).
+const NET_SAVE_ERR = 'Не сохранилось: нет связи. Попробуйте ещё раз';
+const isNetError = (e) => !navigator.onLine || /failed to fetch|load failed|networkerror|network request failed/i.test(String((e && (e.message || e.details)) || ''));
+const saveErrText = (e, fallback) => isNetError(e) ? NET_SAVE_ERR : 'Не сохранилось: ' + (e && e.message ? e.message : fallback);
 function toastHtml() {
   return toast ? `<div class="toast ${toast.kind}">${esc(toast.text)}</div>` : '';
 }
@@ -759,10 +764,15 @@ async function saveDeal(asNew) {
   if (!updating || state.editingFxRate == null || state.editingCurrency !== state.currency) {
     row.fx_rate = rateFor(state.currency) || null;
   }
+  if (saveDeal.busy) return; // повторное нажатие, пока идёт сохранение
+  saveDeal.busy = true;
   let res;
-  if (updating) res = await sb.from('deals').update(row).eq('id', state.editingId).select().single();
-  else res = await sb.from('deals').insert(row).select().single();
-  if (res.error) return showToast('Не сохранилось: ' + res.error.message, 'err');
+  try {
+    if (updating) res = await sb.from('deals').update(row).eq('id', state.editingId).select().single();
+    else res = await sb.from('deals').insert(row).select().single();
+  } catch (e) { res = { error: e }; }
+  finally { saveDeal.busy = false; }
+  if (res.error || !res.data) return showToast(saveErrText(res.error, 'сделка не найдена'), 'err');
   state.editingId = res.data.id; state.editingTitle = res.data.title;
   state.editingCurrency = res.data.currency; state.editingFxRate = res.data.fx_rate;
   deals.loaded = false;
@@ -1012,7 +1022,7 @@ async function saveCalSettings() {
   if (seq !== cal.saveSeq) return; // уже ушло более новое сохранение
   if (error || !data) {
     cal.saveState = 'error';
-    showToast('Не сохранилось, расчёт только на этом устройстве', 'err');
+    showToast(isNetError(error) ? NET_SAVE_ERR : 'Не сохранилось, расчёт только на этом устройстве', 'err');
     return;
   }
   cal.updatedAt = data.updated_at;
@@ -1395,7 +1405,7 @@ async function setConfirmed(id, on) {
   if (error || !data) {
     d.confirmed_at = prev;
     render();
-    return showToast('Не сохранилось: ' + (error ? error.message : 'сделка не найдена'), 'err');
+    return showToast(saveErrText(error, 'сделка не найдена'), 'err');
   }
   d.confirmed_at = data.confirmed_at;
   if (!on) showToast(`«${d.title}» ждёт подтверждения — в календарь не входит`);
@@ -1512,7 +1522,7 @@ async function ddSave() {
     ({ data, error } = await sb.from('deals').update(row).eq('id', d.id).select().maybeSingle());
   } catch (e) { error = e; }
   dd.saving = false;
-  if (error || !data) { render(); return showToast('Не сохранилось: ' + (error ? error.message : 'сделка не найдена'), 'err'); }
+  if (error || !data) { render(); return showToast(saveErrText(error, 'сделка не найдена'), 'err'); }
   Object.assign(d, data);
   if (state.editingId === d.id) Object.assign(state, { supplyDate: data.supply_date || '', destination: data.destination || '', buyerTerms: data.buyer_terms, prepayPct: data.prepay_pct != null ? Number(data.prepay_pct) : 30 });
   ddLeave(dd.from);
