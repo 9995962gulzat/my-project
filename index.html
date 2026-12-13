@@ -630,6 +630,7 @@ function render() {
     ${saveFormHtml()}
 
     <div class="footer-note">Ориентировочный расчёт · суммы в ${state.currency}${rate ? ` · 1 ${state.currency} = ${fmt2(rate)} ₸` : ''} · курс: НБ РК</div>
+    <div class="footer-note">версия 1.1 · 13.12.2026</div>
   `;
 
   if (!window.matchMedia('(display-mode: standalone)').matches && !window.navigator.standalone) {
