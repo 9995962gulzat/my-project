@@ -1,0 +1,8 @@
+# Секреты и пароли — только локально (правило 1 CLAUDE.md)
+.env
+.env.*
+
+# Python и pytest
+.venv/
+__pycache__/
+.pytest_cache/
