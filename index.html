@@ -285,6 +285,7 @@ const state = {
   lab: 1500,
   credit: 0,
   creditRate: 18,
+  creditDays: null,          // срок кредита, дней; null — по умолчанию: до оплаты покупателя (срок сделки + отсрочка)
   dealDays: 45,
   ownFunds: 50000,
   deferral: 30,
@@ -310,7 +311,7 @@ const CAL_DEFAULTS = { supplyDate: '', destination: '', buyerTerms: 'after_recei
 const prepayValid = () => state.buyerTerms !== 'prepay_scans' || (Number.isFinite(state.prepayPct) && state.prepayPct >= 1 && state.prepayPct <= 99);
 
 // Поля калькулятора, которые сохраняются в сделку
-const INPUT_KEYS = ['currency', 'volume', 'buyPrice', 'sellPrice', 'logistics', 'storageMode', 'storageFixed', 'storageRate', 'storageUnit', 'storageTerm', 'lab', 'credit', 'creditRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
+const INPUT_KEYS = ['currency', 'volume', 'buyPrice', 'sellPrice', 'logistics', 'storageMode', 'storageFixed', 'storageRate', 'storageUnit', 'storageTerm', 'lab', 'credit', 'creditRate', 'creditDays', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
 const DEFAULTS = Object.fromEntries(INPUT_KEYS.map(k => [k, state[k]]));
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -370,7 +371,9 @@ function calc() {
   const costGoods = volume * buyPrice;
   const logisticsCost = volume * logistics;
   const storage = storageCost();
-  const creditInterest = credit * (creditRate / 100) * (dealDays / 365);
+  const payDay = dealDays + deferral; // оплата от покупателя
+  const creditDays = state.creditDays ?? payDay;
+  const creditInterest = credit * (creditRate / 100) * (creditDays / 365);
   const payrollCost = payrollMonthly * (dealDays / 30);
   const adminCost = adminMonthly * (dealDays / 30);
   const totalCost = costGoods + logisticsCost + storage + lab + creditInterest + payrollCost + adminCost;
@@ -379,30 +382,25 @@ function calc() {
   const grossMargin = revenue ? (grossProfit / revenue) * 100 : 0;
   const netMargin = revenue ? (netProfit / revenue) * 100 : 0;
   const roi = (netProfit / (ownFunds || 1)) * 100;
-  const roiAnnual = roi * (365 / (dealDays || 1));
+  const roiAnnual = roi * (365 / (payDay || 1)); // деньги возвращаются в день оплаты покупателя
   const breakEvenPrice = volume ? totalCost / volume : 0;
 
-  const cashFlow = [];
-  const afterBuy = ownFunds - costGoods;
-  cashFlow.push({ day: 0, label: 'Закупка товара', amount: -costGoods, balance: afterBuy });
-  const after3 = afterBuy - logisticsCost - lab;
-  cashFlow.push({ day: 3, label: 'Логистика + лаборатория', amount: -(logisticsCost + lab), balance: after3 });
-  let runningBalance = after3;
-  if (storage > 0) {
-    runningBalance -= storage;
-    cashFlow.push({ day: 10, label: state.storageMode === 'supplier' ? 'Хранение у поставщика' : 'Хранение (частный склад)', amount: -storage, balance: runningBalance });
-  }
-  if (payrollCost + adminCost > 0) {
-    runningBalance -= payrollCost + adminCost;
-    cashFlow.push({ day: Math.round(dealDays / 2), label: 'ФОТ + админ. расходы', amount: -(payrollCost + adminCost), balance: runningBalance });
-  }
-  const payDay = dealDays + deferral;
-  cashFlow.push({ day: payDay, label: 'Оплата от покупателя', amount: revenue, balance: runningBalance + revenue });
-  if (creditInterest > 0 || credit > 0) {
-    cashFlow.push({ day: payDay + 2, label: 'Погашение кредита + %', amount: -(credit + creditInterest), balance: runningBalance + revenue - credit - creditInterest });
-  }
+  // ДДС: события по дням; при одном дне — по order (кредит до закупки, оплата до погашения).
+  // Остаток начинается с собственных средств, поэтому итог = собственные средства + чистая прибыль.
+  const events = [];
+  if (credit > 0) events.push({ day: 0, order: 0, label: 'Получение кредита', amount: credit });
+  events.push({ day: 0, order: 1, label: 'Закупка товара', amount: -costGoods });
+  events.push({ day: 3, order: 1, label: 'Логистика + лаборатория', amount: -(logisticsCost + lab) });
+  if (storage > 0) events.push({ day: 10, order: 1, label: state.storageMode === 'supplier' ? 'Хранение у поставщика' : 'Хранение (частный склад)', amount: -storage });
+  if (payrollCost + adminCost > 0) events.push({ day: Math.round(dealDays / 2), order: 1, label: 'ФОТ + админ. расходы', amount: -(payrollCost + adminCost) });
+  events.push({ day: payDay, order: 2, label: 'Оплата от покупателя', amount: revenue });
+  if (credit > 0) events.push({ day: creditDays, order: 3, label: 'Погашение кредита + %', amount: -(credit + creditInterest) });
+  events.sort((a, b) => a.day - b.day || a.order - b.order);
+  let balance = ownFunds;
+  const cashFlow = events.map(({ day, label, amount }) => ({ day, label, amount, balance: (balance += amount) }));
+  const creditEarly = credit > 0 && creditDays < payDay;
 
-  return { revenue, costGoods, logisticsCost, storage, lab, creditInterest, payrollCost, adminCost, totalCost, grossProfit, netProfit, grossMargin, netMargin, roi, roiAnnual, breakEvenPrice, cashFlow };
+  return { revenue, costGoods, logisticsCost, storage, lab, creditInterest, payrollCost, adminCost, totalCost, grossProfit, netProfit, grossMargin, netMargin, roi, roiAnnual, breakEvenPrice, cashFlow, payDay, creditDays, creditEarly };
 }
 
 function field(id, label, value, opts = {}) {
@@ -495,6 +493,7 @@ function render() {
       ${field('ownFunds', 'Собственные средства', state.ownFunds, { prefix: s, hint: 'Сколько вкладываешь своих денег' })}
       ${field('credit', 'Кредит / финансирование', state.credit, { prefix: s, hint: '0 если без заёмных средств' })}
       ${field('creditRate', 'Ставка кредита', state.creditRate, { suffix: '% / год' })}
+      ${field('creditDays', 'Срок кредита', c.creditDays, { suffix: 'дней', hint: `По договору с банком. По умолчанию — до оплаты покупателя: ${c.payDay} дн.` })}
       <div class="section-title" style="margin-top:18px"><span>💱 Курс вручную</span><div class="line"></div></div>
       ${field('manualRate', `Курс ${state.currency} → ₸`, fx.manual[state.currency] || '', { suffix: '₸', hint: autoRate ? `Пусто = курс НБ РК (${fmt2(autoRate)} ₸). Заполните, чтобы посчитать по своему курсу` : 'Курс НБ РК недоступен — введите курс, чтобы видеть суммы в тенге' })}
     `;
@@ -615,7 +614,7 @@ function render() {
     <div class="metrics-grid">
       <div class="metric"><div class="lbl">Маржа валовая</div><div class="val">${fmtPct(c.grossMargin)}%</div><div class="sub">от выручки</div></div>
       <div class="metric"><div class="lbl">Маржа чистая</div><div class="val">${fmtPct(c.netMargin)}%</div><div class="sub">от выручки</div></div>
-      <div class="metric accent"><div class="stripe"></div><div class="lbl">ROI годовой</div><div class="val">${fmtPct(c.roiAnnual)}%</div><div class="sub">за ${state.dealDays} дней</div></div>
+      <div class="metric accent"><div class="stripe"></div><div class="lbl">ROI годовой</div><div class="val">${fmtPct(c.roiAnnual)}%</div><div class="sub">за ${c.payDay} дней</div></div>
       <div class="metric"><div class="lbl">Точка безубыточности</div><div class="val">${s}${fmtPct(c.breakEvenPrice)}/т</div><div class="sub">≈ ${kzt(c.breakEvenPrice)}/т</div></div>
       <div class="metric"><div class="lbl">Выручка</div><div class="val">${s}${fmt(c.revenue)}</div><div class="sub">≈ ${kzt(c.revenue)}</div></div>
       <div class="metric"><div class="lbl">Расходы всего</div><div class="val">${s}${fmt(c.totalCost)}</div><div class="sub">≈ ${kzt(c.totalCost)}</div></div>
@@ -624,6 +623,7 @@ function render() {
     <div class="card">
       <div class="section-title"><span>💸 ДДС — движение денег</span><div class="line"></div></div>
       ${cfRows}
+      ${c.creditEarly ? '<div class="warning">⚠️ Кредит гасится раньше оплаты покупателя — нужен источник погашения</div>' : ''}
       ${hasGap ? '<div class="warning">⚠️ Кассовый разрыв! Нужно доп. финансирование или кредит</div>' : ''}
     </div>
 
@@ -1803,6 +1803,13 @@ function attachListeners() {
   NUM_FIELDS.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', (e) => { state[id] = parseNum(e.target.value) || 0; renderKeepFocus(); });
+  });
+  // Срок кредита: пусто — снова по умолчанию (до оплаты покупателя)
+  const cd = document.getElementById('creditDays');
+  if (cd) cd.addEventListener('input', (e) => {
+    const v = e.target.value.trim();
+    state.creditDays = v === '' ? null : Math.max(0, parseNum(v) || 0);
+    renderKeepFocus();
   });
   document.querySelectorAll('[data-view]').forEach(btn => {
     btn.addEventListener('click', () => {
