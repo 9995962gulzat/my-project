@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+#
+# safe-push — защита от случайного выката в прод.
+#
+# Хостинги вроде Vercel, Netlify или Render выкатывают push в main САМИ.
+# Значит, любой push в main — это выкат на живой сайт. Этот хук:
+#   1. останавливает push в защищённую ветку, пока вы явно не скажете
+#      «да, это выкат»:  DEPLOY=1 git push
+#   2. перед выкатом запускает проверки проекта (типы, линтер, тесты);
+#   3. ищет в отправляемых изменениях ключи, пароли и файлы .env.
+# Push в любую другую ветку проходит как обычно.
+#
+# Настройки (переменные окружения или файл .githooks/safe-push.conf):
+#   SAFE_PUSH_BRANCHES="main master"  — какие ветки защищать
+#   SAFE_PUSH_CHECK="npm run check"   — своя команда проверки вместо автоподбора
+
+set -u
+
+[ -f .githooks/safe-push.conf ] && . ./.githooks/safe-push.conf
+PROTECTED="${SAFE_PUSH_BRANCHES:-main master}"
+remote_name="${1:-origin}"
+zero="0000000000000000000000000000000000000000"
+
+is_protected() {
+  for b in $PROTECTED; do [ "$1" = "$b" ] && return 0; done
+  return 1
+}
+
+# Проверки проекта. Своя команда — если задана; иначе скрипты из package.json,
+# которые в нём есть (typecheck, lint, test). Падение любой — выкат остановлен.
+run_checks() {
+  if [ -n "${SAFE_PUSH_CHECK:-}" ]; then
+    echo "→ проверка: $SAFE_PUSH_CHECK" >&2
+    sh -c "$SAFE_PUSH_CHECK" >&2 || return 1
+    return 0
+  fi
+  if [ -f package.json ]; then
+    # Без node проверки молча пропустились бы — это хуже, чем остановиться.
+    if ! command -v node >/dev/null 2>&1; then
+      echo "   node не найден в PATH — проверки проекта запустить нельзя." >&2
+      echo "   Откройте терминал, где работает «npm run», или задайте SAFE_PUSH_CHECK." >&2
+      return 1
+    fi
+    for s in typecheck lint test; do
+      if node -e "process.exit(require('./package.json').scripts?.['$s'] ? 0 : 1)" 2>/dev/null; then
+        echo "→ проверка: npm run $s" >&2
+        npm run --silent "$s" >&2 || return 1
+      fi
+    done
+    return 0
+  fi
+  echo "   (проверок не нашёл: нет package.json и не задан SAFE_PUSH_CHECK)" >&2
+  return 0
+}
+
+# Поиск секретов в добавленных строках и запрещённых файлов в отправляемых коммитах.
+# Ложное срабатывание: допишите в конец строки комментарий «safe-push: ok».
+scan_secrets() {
+  local revs="$1" found=0
+  local files
+  files=$(git log --name-only --format= $revs | sort -u)
+  local bad_files
+  bad_files=$(printf '%s\n' "$files" | grep -E '(^|/)\.env($|\.)' | grep -vE '\.(example|sample|template)$' || true)
+  if [ -n "$bad_files" ]; then
+    echo "   ✋ В коммитах есть файлы с секретами — их нельзя отправлять:" >&2
+    printf '      %s\n' $bad_files >&2
+    found=1
+  fi
+  local pattern='sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-)?[A-Za-z0-9_-]{32,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|postgres(ql)?://[^:/ ]+:[^@ ]+@'
+  local hits
+  hits=$(git log -p --format= $revs | grep -E '^\+[^+]' | grep -E "$pattern" | grep -v 'safe-push: ok' | cut -c1-80 || true)
+  if [ -n "$hits" ]; then
+    echo "   ✋ Похоже на ключ или пароль в коде (показаны первые 80 символов строки):" >&2
+    printf '%s\n' "$hits" | head -10 | sed 's/^/      /' >&2
+    found=1
+  fi
+  if [ "$found" = 1 ]; then
+    echo >&2
+    echo "   Уберите секрет из кода (в .env, который не попадает в git) и перепишите коммит." >&2
+    echo "   Если ключ уже был в отправленном коммите — считайте его утёкшим и замените у провайдера." >&2
+    return 1
+  fi
+  return 0
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${remote_ref:-}" ] && continue
+  [ "$local_sha" = "$zero" ] && continue          # удаление ветки
+  branch="${remote_ref#refs/heads/}"
+
+  # Какие коммиты уйдут: новые относительно того, что уже есть на сервере.
+  if [ "$remote_sha" = "$zero" ]; then
+    revs="$local_sha --not --remotes=$remote_name"
+  else
+    revs="$remote_sha..$local_sha"
+  fi
+  count=$(git rev-list --count $revs)
+
+  # Секреты не уходят ни в какую ветку: на GitHub их видно и в черновой ветке.
+  if [ "$count" -gt 0 ] && ! scan_secrets "$revs"; then
+    echo "   Push остановлен." >&2
+    exit 1
+  fi
+
+  is_protected "$branch" || continue
+
+  if [ "${DEPLOY:-}" != "1" ]; then
+    echo >&2
+    echo "✋ Push в «${branch}» остановлен: это выкат на живой сайт." >&2
+    echo "   Уйдёт коммитов: $count" >&2
+    echo >&2
+    git --no-pager log --oneline $revs | head -20 >&2
+    [ "$count" -gt 20 ] && echo "   … и ещё $((count - 20))" >&2
+    echo >&2
+    echo "   Если выкат — это и есть задача:   DEPLOY=1 git push $remote_name $branch" >&2
+    echo "   Если нет — вы, скорее всего, не на той ветке:   git branch --show-current" >&2
+    echo >&2
+    exit 1
+  fi
+
+  echo "→ выкат в «${branch}»: $count коммит(ов) уйдут на живой сайт." >&2
+  if ! run_checks; then
+    echo >&2
+    echo "   Выкат остановлен: проверка красная. Почините и повторите push." >&2
+    exit 1
+  fi
+done
+
+exit 0

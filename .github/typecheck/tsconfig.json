@@ -1,0 +1,15 @@
+{
+  // Проверка типов JS без сборки: tsc -p .github/typecheck/tsconfig.json
+  // build/index.inline.js — встроенные скрипты index.html (extract_inline_js.py), строки совпадают с index.html.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "files": ["globals.d.ts", "../../api/rate.js", "../../api/health.js", "build/index.inline.js"]
+}
