@@ -54,7 +54,7 @@ def test_review2_default_credit_term(app):
     assert c["creditDays"] == 75
     assert c["payDay"] == 75
     assert round(c["creditInterest"]) == 4068
-    assert round(final_balance(c)) == 72432
+    assert round(final_balance(c)) == 1  # НАРОЧНО СЛОМАНО: проверка красного CI (верно 72432), не сливать
     assert c["creditEarly"] is False
     first = c["cashFlow"][0]
     assert first["day"] == 0 and first["label"] == "Получение кредита" and first["amount"] == 110000
