@@ -20,7 +20,7 @@ CALC_JS = """(over) => {
   return {
     netProfit: c.netProfit, creditInterest: c.creditInterest, roiAnnual: c.roiAnnual, roi: c.roi,
     payDay: c.payDay, creditDays: c.creditDays, creditEarly: c.creditEarly,
-    cashFlow: c.cashFlow,
+    cashFlow: c.cashFlow, breakEvenPrice: c.breakEvenPrice, ownCapitalCost: c.ownCapitalCost,
   };
 }"""
 
@@ -38,7 +38,12 @@ EARLY_WARNING = "Кредит гасится раньше оплаты поку�
 def app(page, site_url):
     page.goto(site_url + "/")
     page.wait_for_function("typeof calc === 'function' && typeof state === 'object'")
+    page.wait_for_function("typeof flags === 'object' && flags.loaded")  # /api/flags прочитан (или не удался)
     return page
+
+
+def set_flag(app, on):
+    app.evaluate("(on) => { flags.ownCapitalCost = on; }", on)
 
 
 def calc(app, **over):
@@ -101,3 +106,51 @@ def test_page_shows_warning_and_roi_label(app):
     text = app.evaluate(RENDER_JS, REVIEW2)
     assert EARLY_WARNING not in text
     assert "Получение кредита" in text
+
+
+# --- Шаг 12: стоимость собственных денег за фича-флагом ownCapitalCost ---
+# По умолчанию (без кредита): расходы 173 500, объём 1 000 т → 173,5/т; с кредитом REVIEW2 + проценты 4 068,49.
+# Собственные 50 000 × 12% × 75/365 = 1 232,88 → +1,23/т.
+OWN_COST_12 = 50000 * 0.12 * 75 / 365
+
+
+def test_flag_off_without_flags_endpoint(app):
+    """Локальный сервер без /api/flags: запрос не удался — функция выключена."""
+    assert app.evaluate("flags.ownCapitalCost") is False
+
+
+@pytest.mark.parametrize("over, expected", [
+    ({}, 173.5),
+    ({"ownCapitalRate": 12}, 173.5),  # ставка сохранена в сделке, но флаг выключен
+    ({**REVIEW2, "ownCapitalRate": 12}, (173500 + 110000 * 0.18 * 75 / 365) / 1000),
+], ids=["default", "rate-saved", "credit"])
+def test_flag_off_break_even_unchanged(app, over, expected):
+    set_flag(app, False)
+    c = calc(app, **over)
+    assert c["breakEvenPrice"] == pytest.approx(expected, abs=1e-9)
+    assert c["ownCapitalCost"] == 0
+
+
+def test_flag_off_no_field_no_caption(app):
+    set_flag(app, False)
+    text = app.evaluate(RENDER_JS, {"ownCapitalRate": 12, "tab": "finance"})
+    assert app.evaluate("!document.getElementById('ownCapitalRate')")
+    assert "стоимость своих денег" not in text.lower()
+
+
+def test_flag_on_break_even_includes_own_capital(app):
+    set_flag(app, True)
+    base = calc(app, ownCapitalRate=0)
+    c = calc(app, ownCapitalRate=12)
+    assert c["ownCapitalCost"] == pytest.approx(OWN_COST_12)
+    assert c["breakEvenPrice"] == pytest.approx(173.5 + OWN_COST_12 / 1000)
+    # прибыль и ДДС не меняются
+    assert c["netProfit"] == pytest.approx(base["netProfit"])
+    assert c["cashFlow"] == base["cashFlow"]
+
+
+def test_flag_on_field_and_caption(app):
+    set_flag(app, True)
+    text = app.evaluate(RENDER_JS, {"ownCapitalRate": 12, "tab": "finance"})
+    assert app.evaluate("!!document.getElementById('ownCapitalRate')")
+    assert "в т.ч. стоимость своих денег: $1,2/т" in text

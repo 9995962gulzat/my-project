@@ -11,5 +11,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "files": ["globals.d.ts", "../../api/rate.js", "../../api/health.js", "build/index.inline.js"]
+  "files": ["globals.d.ts", "../../api/rate.js", "../../api/health.js", "../../api/flags.js","build/index.inline.js"]
 }

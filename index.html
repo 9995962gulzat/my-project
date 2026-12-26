@@ -286,6 +286,7 @@ const state = {
   credit: 0,
   creditRate: 18,
   creditDays: null,          // срок кредита, дней; null — по умолчанию: до оплаты покупателя (срок сделки + отсрочка)
+  ownCapitalRate: 0,         // стоимость своих денег, % годовых (за флагом ownCapitalCost)
   dealDays: 45,
   ownFunds: 50000,
   deferral: 30,
@@ -311,7 +312,7 @@ const CAL_DEFAULTS = { supplyDate: '', destination: '', buyerTerms: 'after_recei
 const prepayValid = () => state.buyerTerms !== 'prepay_scans' || (Number.isFinite(state.prepayPct) && state.prepayPct >= 1 && state.prepayPct <= 99);
 
 // Поля калькулятора, которые сохраняются в сделку
-const INPUT_KEYS = ['currency', 'volume', 'buyPrice', 'sellPrice', 'logistics', 'storageMode', 'storageFixed', 'storageRate', 'storageUnit', 'storageTerm', 'lab', 'credit', 'creditRate', 'creditDays', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
+const INPUT_KEYS = ['currency', 'volume', 'buyPrice', 'sellPrice', 'logistics', 'storageMode', 'storageFixed', 'storageRate', 'storageUnit', 'storageTerm', 'lab', 'credit', 'creditRate', 'creditDays', 'ownCapitalRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
 const DEFAULTS = Object.fromEntries(INPUT_KEYS.map(k => [k, state[k]]));
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -359,6 +360,22 @@ async function loadRates() {
   renderKeepFocus();
 }
 
+// Фича-флаги с /api/flags. Пока не прочитаны или запрос не удался — всё выключено.
+const flags = { loaded: false, ownCapitalCost: false };
+
+async function loadFlags() {
+  try {
+    const res = await fetch('/api/flags', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    flags.ownCapitalCost = data.ownCapitalCost === true;
+  } catch (e) {
+    flags.ownCapitalCost = false;
+  }
+  flags.loaded = true;
+  renderKeepFocus();
+}
+
 function storageCost() {
   const { volume, storageMode, storageFixed, storageRate, storageTerm } = state;
   if (storageMode === 'supplier') return volume * storageFixed;
@@ -383,7 +400,9 @@ function calc() {
   const netMargin = revenue ? (netProfit / revenue) * 100 : 0;
   const roi = (netProfit / (ownFunds || 1)) * 100;
   const roiAnnual = roi * (365 / (payDay || 1)); // деньги возвращаются в день оплаты покупателя
-  const breakEvenPrice = volume ? totalCost / volume : 0;
+  // Стоимость своих денег — упущенная доходность, не платёж: только в точке безубыточности, не в прибыли и ДДС
+  const ownCapitalCost = flags.ownCapitalCost ? ownFunds * ((state.ownCapitalRate || 0) / 100) * (payDay / 365) : 0;
+  const breakEvenPrice = volume ? (totalCost + ownCapitalCost) / volume : 0;
 
   // ДДС: события по дням; при одном дне — по order (кредит до закупки, оплата до погашения).
   // Остаток начинается с собственных средств, поэтому итог = собственные средства + чистая прибыль.
@@ -400,7 +419,7 @@ function calc() {
   const cashFlow = events.map(({ day, label, amount }) => ({ day, label, amount, balance: (balance += amount) }));
   const creditEarly = credit > 0 && creditDays < payDay;
 
-  return { revenue, costGoods, logisticsCost, storage, lab, creditInterest, payrollCost, adminCost, totalCost, grossProfit, netProfit, grossMargin, netMargin, roi, roiAnnual, breakEvenPrice, cashFlow, payDay, creditDays, creditEarly };
+  return { revenue, costGoods, logisticsCost, storage, lab, creditInterest, payrollCost, adminCost, totalCost, grossProfit, netProfit, grossMargin, netMargin, roi, roiAnnual, breakEvenPrice, ownCapitalCost, cashFlow, payDay, creditDays, creditEarly };
 }
 
 function field(id, label, value, opts = {}) {
@@ -494,6 +513,7 @@ function render() {
       ${field('credit', 'Кредит / финансирование', state.credit, { prefix: s, hint: '0 если без заёмных средств' })}
       ${field('creditRate', 'Ставка кредита', state.creditRate, { suffix: '% / год' })}
       ${field('creditDays', 'Срок кредита', c.creditDays, { suffix: 'дней', hint: `По договору с банком. По умолчанию — до оплаты покупателя: ${c.payDay} дн.` })}
+      ${flags.ownCapitalCost ? field('ownCapitalRate', 'Стоимость своих денег', state.ownCapitalRate, { suffix: '% / год', hint: `Сколько принесли бы собственные средства в другом месте (депозит, другая сделка) за ${c.payDay} дн. до оплаты покупателя. Учитывается только в точке безубыточности` }) : ''}
       <div class="section-title" style="margin-top:18px"><span>💱 Курс вручную</span><div class="line"></div></div>
       ${field('manualRate', `Курс ${state.currency} → ₸`, fx.manual[state.currency] || '', { suffix: '₸', hint: autoRate ? `Пусто = курс НБ РК (${fmt2(autoRate)} ₸). Заполните, чтобы посчитать по своему курсу` : 'Курс НБ РК недоступен — введите курс, чтобы видеть суммы в тенге' })}
     `;
@@ -615,7 +635,7 @@ function render() {
       <div class="metric"><div class="lbl">Маржа валовая</div><div class="val">${fmtPct(c.grossMargin)}%</div><div class="sub">от выручки</div></div>
       <div class="metric"><div class="lbl">Маржа чистая</div><div class="val">${fmtPct(c.netMargin)}%</div><div class="sub">от выручки</div></div>
       <div class="metric accent"><div class="stripe"></div><div class="lbl">ROI годовой</div><div class="val">${fmtPct(c.roiAnnual)}%</div><div class="sub">за ${c.payDay} дней</div></div>
-      <div class="metric"><div class="lbl">Точка безубыточности</div><div class="val">${s}${fmtPct(c.breakEvenPrice)}/т</div><div class="sub">≈ ${kzt(c.breakEvenPrice)}/т</div></div>
+      <div class="metric"><div class="lbl">Точка безубыточности</div><div class="val">${s}${fmtPct(c.breakEvenPrice)}/т</div><div class="sub">≈ ${kzt(c.breakEvenPrice)}/т</div>${flags.ownCapitalCost ? `<div class="sub">в т.ч. стоимость своих денег: ${s}${fmtPct(state.volume ? c.ownCapitalCost / state.volume : 0)}/т</div>` : ''}</div>
       <div class="metric"><div class="lbl">Выручка</div><div class="val">${s}${fmt(c.revenue)}</div><div class="sub">≈ ${kzt(c.revenue)}</div></div>
       <div class="metric"><div class="lbl">Расходы всего</div><div class="val">${s}${fmt(c.totalCost)}</div><div class="sub">≈ ${kzt(c.totalCost)}</div></div>
     </div>
@@ -1787,7 +1807,7 @@ async function initAuth() {
   });
 }
 
-const NUM_FIELDS = ['volume', 'buyPrice', 'sellPrice', 'logistics', 'storageFixed', 'storageRate', 'storageTerm', 'lab', 'credit', 'creditRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
+const NUM_FIELDS = ['volume', 'buyPrice', 'sellPrice', 'logistics', 'storageFixed', 'storageRate', 'storageTerm', 'lab', 'credit', 'creditRate', 'ownCapitalRate', 'dealDays', 'ownFunds', 'deferral', 'payrollMonthly', 'adminMonthly'];
 
 function attachListeners() {
   document.querySelectorAll('.tabs button').forEach(btn => {
@@ -1949,6 +1969,7 @@ renderKeepFocus.deferred = false; // перерисовка отложена д�
 function parseNum(v) { return Number(String(v).replace(/[\s ]/g, '').replace(',', '.')); }
 
 render();
+loadFlags();
 loadRates();
 initAuth();
 
