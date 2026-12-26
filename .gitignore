@@ -6,3 +6,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+
+# Проверка типов: вырезанные скрипты index.html и TypeScript (ставится только на время проверки)
+.github/typecheck/build/
+node_modules/

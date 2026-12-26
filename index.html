@@ -525,7 +525,7 @@ function render() {
   ].filter(([, v]) => v !== 0).map(([label, val, color, sign]) => `
     <div class="pl-row">
       <span class="label">${label}</span>
-      <span class="amt" style="color:${color}">${sign} ${s}${fmt(Math.abs(val))}</span>
+      <span class="amt" style="color:${color}">${sign} ${s}${fmt(Math.abs(Number(val)))}</span>
     </div>
   `).join('');
 
@@ -669,6 +669,7 @@ function showToast(text, kind = 'ok') {
   clearTimeout(showToast.t);
   showToast.t = setTimeout(() => { toast = null; renderKeepFocus(); }, kind === 'err' ? 7000 : 3500); // ошибку успеть прочитать
 }
+showToast.t = null; // таймер скрытия уведомления
 // Неудачное сохранение: без сети — понятный текст, иначе — текст ошибки сервера.
 // supabase-js без сети не бросает исключение, а возвращает error с «Failed to fetch» (Chrome) / «Load failed» (Safari).
 const NET_SAVE_ERR = 'Не сохранилось: нет связи. Попробуйте ещё раз';
@@ -779,6 +780,7 @@ async function saveDeal(asNew) {
   deals.loaded = false;
   showToast(res.data.confirmed_at ? 'Сделка сохранена' : `Сделка «${res.data.title}» сохранена: попадёт в календарь после подтверждения финансистом`);
 }
+saveDeal.busy = false; // идёт сохранение — повторное нажатие игнорируется
 
 function openDeal(id) {
   const d = deals.list.find(x => x.id === id);
@@ -1353,7 +1355,7 @@ function fxRiskHtml(d) {
 
 // Блок «Сделки в расчёте» (ФТ-17); галочки «Учитывать» нет (ФТ-20)
 function calDealsHtml(all) {
-  const list = all.slice().sort((a, b) => (!!b.confirmed_at) - (!!a.confirmed_at));
+  const list = all.slice().sort((a, b) => Number(!!b.confirmed_at) - Number(!!a.confirmed_at));
   const rows = list.map(d => {
     const inp = d.inputs || {};
     const conf = !!d.confirmed_at;
@@ -1459,7 +1461,7 @@ function dealPayments(d, k) {
     out.missing.push('destination');
   }
   // по дате; внутри дня — сначала поступления
-  out.payments.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (b.kzt > 0) - (a.kzt > 0));
+  out.payments.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : Number(b.kzt > 0) - Number(a.kzt > 0));
   return out;
 }
 
@@ -1742,7 +1744,7 @@ function profileView() {
     return `<div class="pl-row"><span class="label">${icons[i.provider] || '🔑'} ${names[i.provider] || esc(i.provider)}<br><small>${esc(em)}</small></span><span class="amt" style="font-size:11px;color:#8a9bb0">вход: ${when}</span></div>`;
   }).join('');
   // последний способ входа = привязка с самым свежим last_sign_in_at
-  const lastProvider = ids.slice().sort((a, b) => new Date(b.last_sign_in_at || 0) - new Date(a.last_sign_in_at || 0))[0]?.provider || '';
+  const lastProvider = ids.slice().sort((a, b) => new Date(b.last_sign_in_at || 0).getTime() - new Date(a.last_sign_in_at || 0).getTime())[0]?.provider || '';
   return `
     <div class="card">
       <div class="section-title"><span>👤 Профиль</span><div class="line"></div></div>
@@ -1941,6 +1943,7 @@ function renderKeepFocus() {
     }
   }
 }
+renderKeepFocus.deferred = false; // перерисовка отложена до ухода из поля даты
 
 // Число из поля ввода: пробелы убираем, запятая = точка («12,5» → 12.5)
 function parseNum(v) { return Number(String(v).replace(/[\s ]/g, '').replace(',', '.')); }

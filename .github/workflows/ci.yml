@@ -1,0 +1,50 @@
+name: CI
+
+# Проверки на каждый pull request в master и на push в любую ветку, кроме master
+# (push в master — это выкат на Vercel; его защищает хук .githooks/pre-push).
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches-ignore: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Встроенные скрипты index.html вырезаются в один .js с теми же номерами строк,
+      # вместе с api/*.js проверяются tsc с allowJs/checkJs. Настройки — .github/typecheck/.
+      - name: Проверка типов (tsc --checkJs) — api/*.js и скрипты index.html
+        run: |
+          python .github/typecheck/extract_inline_js.py index.html .github/typecheck/build/index.inline.js
+          npm install --no-save --no-package-lock --no-audit --no-fund typescript@5.9.3 @types/node@22
+          npx tsc -p .github/typecheck/tsconfig.json --pretty false
+
+      - name: Установка Playwright и pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install playwright pytest
+          python -m playwright install chromium --with-deps
+
+      # Тест сохранения сделки (tests/e2e_save_deal.py) входит под тестовым пользователем — в CI не запускается.
+      - name: Тест расчёта ДДС (tests/e2e_cashflow.py)
+        run: python -X utf8 -m pytest tests/e2e_cashflow.py -q
