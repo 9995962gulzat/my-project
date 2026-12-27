@@ -88,6 +88,19 @@ def test_line_at_bottom_of_my_deals(app, last, failed, text, warn):
     assert ("warning" in line["cls"].split()) is warn
 
 
+def test_stale_line_is_highlighted(app):
+    """Предупреждение должно выглядеть как .warning (оранжевый), а не серой подписью."""
+    colors = app.evaluate("""() => {
+      const box = document.createElement('div'); box.className = 'card'; document.body.appendChild(box);
+      const paint = (cls) => { box.innerHTML = `<div class="backup-line ${cls}">x</div>`; return getComputedStyle(box.firstChild).color; };
+      const res = { normal: paint(''), stale: paint('warning') };
+      box.innerHTML = '<div class="warning">x</div>'; res.warning = getComputedStyle(box.firstChild).color;
+      box.remove(); return res;
+    }""")
+    assert colors["stale"] == colors["warning"]
+    assert colors["stale"] != colors["normal"]
+
+
 def test_line_hidden_until_loaded(app):
     html = app.evaluate("""() => {
       deals.list = []; deals.loaded = true; deals.loading = false;
