@@ -7,7 +7,8 @@
 #   1. останавливает push в защищённую ветку, пока вы явно не скажете
 #      «да, это выкат»:  DEPLOY=1 git push
 #   2. перед выкатом запускает проверки проекта (типы, линтер, тесты);
-#   3. ищет в отправляемых изменениях ключи, пароли и файлы .env.
+#   3. ищет в отправляемых изменениях ключи, пароли и файлы .env;
+#   4. проверяет миграции: новая — с SET lock_timeout в первой строке, отправленные — не меняются.
 # Push в любую другую ветку проходит как обычно.
 #
 # Настройки (переменные окружения или файл .githooks/safe-push.conf):
@@ -83,6 +84,47 @@ scan_secrets() {
   return 0
 }
 
+# Миграции базы (CLAUDE.md, «Миграции базы»; скилл .claude/skills/safe-migrate):
+#  - новая .sql в папке миграций — первая строка SET lock_timeout = '…';
+#  - уже существующую миграцию не меняют, не переименовывают и не удаляют — ошибку исправляет новая.
+# «Существующая» — есть на сервере: сравнение с тем, что уже отправлено (для новой ветки — с её
+# общим предком с основной веткой сервера). Файл, добавленный в этом же push, можно править.
+MIGRATIONS_DIR="${SAFE_PUSH_MIGRATIONS:-supabase/migrations}"
+
+check_migrations() {
+  local local_sha="$1" remote_sha="$2" base found=0 status path first
+  if [ "$remote_sha" != "$zero" ]; then
+    base="$remote_sha"
+  else
+    local main
+    main=$(git rev-parse -q --verify "refs/remotes/$remote_name/HEAD" 2>/dev/null \
+        || git rev-parse -q --verify "refs/remotes/$remote_name/master" 2>/dev/null \
+        || git rev-parse -q --verify "refs/remotes/$remote_name/main" 2>/dev/null)
+    [ -z "$main" ] && return 0
+    base=$(git merge-base "$local_sha" "$main" 2>/dev/null) || return 0
+  fi
+  while IFS=$'\t' read -r status path; do
+    [ -z "$status" ] && continue
+    case "$status" in
+      A)
+        first=$(git show "$local_sha:$path" 2>/dev/null | head -n 1 | tr -d '\r' | sed 's/^\xEF\xBB\xBF//')
+        if ! printf '%s\n' "$first" | grep -qiE "^[[:space:]]*SET[[:space:]]+lock_timeout[[:space:]]*(=|TO)"; then
+          echo "   ✋ Новая миграция без SET lock_timeout в первой строке: $path" >&2
+          echo "      Первая строка должна быть:  SET lock_timeout = '5s';" >&2
+          found=1
+        fi
+        ;;
+      *)
+        echo "   ✋ Изменена уже отправленная миграция ($status): $path" >&2
+        echo "      Применённые миграции не правят — ошибку исправляет новая миграция." >&2
+        found=1
+        ;;
+    esac
+  done < <(git diff --name-status --no-renames "$base" "$local_sha" -- "$MIGRATIONS_DIR/*.sql")
+  [ "$found" = 1 ] && return 1
+  return 0
+}
+
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "${remote_ref:-}" ] && continue
   [ "$local_sha" = "$zero" ] && continue          # удаление ветки
@@ -98,6 +140,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
   # Секреты не уходят ни в какую ветку: на GitHub их видно и в черновой ветке.
   if [ "$count" -gt 0 ] && ! scan_secrets "$revs"; then
+    echo "   Push остановлен." >&2
+    exit 1
+  fi
+
+  # Миграции проверяются в любой ветке: ошибку лучше поймать до PR.
+  if [ "$count" -gt 0 ] && ! check_migrations "$local_sha" "$remote_sha"; then
     echo "   Push остановлен." >&2
     exit 1
   fi
