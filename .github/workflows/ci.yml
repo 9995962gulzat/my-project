@@ -46,5 +46,5 @@ jobs:
           python -m playwright install chromium --with-deps
 
       # Тест сохранения сделки (tests/e2e_save_deal.py) входит под тестовым пользователем — в CI не запускается.
-      - name: Тест расчёта ДДС (tests/e2e_cashflow.py)
-        run: python -X utf8 -m pytest tests/e2e_cashflow.py -q
+      - name: Тесты без входа (tests/e2e_cashflow.py, tests/e2e_backup_status.py)
+        run: python -X utf8 -m pytest tests/e2e_cashflow.py tests/e2e_backup_status.py -q
