@@ -1,0 +1,194 @@
+name: Backup
+
+# Ночная резервная копия: pg_dump боевой базы + git bundle репозитория → tar → gpg (AES256)
+# → приватный бакет Backblaze B2; хранятся 30 последних копий; итог — строка в backup_log.
+# Инструкция восстановления и где лежат секреты: docs/backup.md.
+#
+# Репозиторий публичный — логи видны всем. Поэтому: set +x, ничего из базы не печатается,
+# дамп и архив не загружаются как artifact, временные файлы удаляются в конце (всегда).
+on:
+  schedule:
+    - cron: "0 22 * * *"   # 22:00 UTC = 03:00 по Алматы (UTC+5); GitHub может запустить с задержкой
+  workflow_dispatch:       # кнопка «Run workflow» во вкладке Actions
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+env:
+  B2_BUCKET: agro-pl-backup-gulzat
+  B2_ENDPOINT: https://s3.eu-central-003.backblazeb2.com
+  B2_PREFIX: backups/
+  KEEP: "30"
+
+jobs:
+  backup:
+    name: backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # aws cli → B2 (S3-совместимый API). Новые aws cli шлют контрольные суммы, которые B2 не принимает.
+      AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APP_KEY }}
+      AWS_DEFAULT_REGION: eu-central-003
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      AWS_PAGER: ""
+    steps:
+      - name: Секреты на месте
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          missing=""
+          [ -n "$DB_URL" ]                || missing="$missing SUPABASE_DB_URL"
+          [ -n "$AWS_ACCESS_KEY_ID" ]     || missing="$missing B2_KEY_ID"
+          [ -n "$AWS_SECRET_ACCESS_KEY" ] || missing="$missing B2_APP_KEY"
+          [ -n "$PASSPHRASE" ]            || missing="$missing BACKUP_PASSPHRASE"
+          if [ -n "$missing" ]; then echo "::error::Нет секретов:$missing"; exit 1; fi
+          # Пароль базы — отдельно в маску (GitHub маскирует секрет целиком, а не его части)
+          pw=$(python3 -c 'import os,urllib.parse as u; print(u.unquote(u.urlsplit(os.environ["DB_URL"]).password or ""))')
+          [ -n "$pw" ] && echo "::add-mask::$pw"
+          echo "Секреты: все 4 заданы"
+          echo "WORK=$RUNNER_TEMP/backup" >> "$GITHUB_ENV"   # временная папка вне репозитория
+
+      # Полная история — для git bundle всех веток и тегов
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Клиент Postgres той же версии, что сервер
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          # Версию сервера узнаём любым psql (на раннере уже есть), потом ставим клиент той же major из PGDG
+          sudo apt-get -qq update >/dev/null
+          sudo apt-get -qq install -y postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          command -v psql >/dev/null || sudo apt-get -qq install -y postgresql-client >/dev/null
+          server_num=$(psql "$DB_URL" -X -tAc 'show server_version_num')
+          major=$(( server_num / 10000 ))
+          sudo apt-get -qq install -y "postgresql-client-$major" >/dev/null
+          bin="/usr/lib/postgresql/$major/bin"
+          echo "PGBIN=$bin" >> "$GITHUB_ENV"
+          echo "Сервер: Postgres $major ($server_num); клиент: $("$bin/pg_dump" --version)"
+
+      - name: Дамп базы, bundle репозитория, архив, шифрование
+        id: archive
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$WORK/content"
+          cd "$WORK/content"
+          stamp=$(date -u +%Y%m%d-%H%M%SZ)
+          name="agro-pl-$stamp"
+
+          # 1. База: схема public, данные public, пользователи (auth.users, auth.identities) — нужны,
+          #    чтобы сделки сохранили владельцев (deals.user_id → auth.users). Вывод pg_dump — только в файлы.
+          "$PGBIN/pg_dump" "$DB_URL" --schema-only --schema=public --no-owner --no-privileges -f schema.sql
+          "$PGBIN/pg_dump" "$DB_URL" --data-only   --schema=public --no-owner --no-privileges -f data.sql
+          "$PGBIN/pg_dump" "$DB_URL" --data-only   --table=auth.users --table=auth.identities --no-owner --no-privileges -f auth.sql
+
+          # 2. Репозиторий: все ветки и теги с полной историей
+          git -C "$GITHUB_WORKSPACE" bundle create "$PWD/repo.bundle" --all 2>/dev/null
+          git bundle verify repo.bundle >/dev/null 2>&1
+
+          # 3. Опись (без данных)
+          {
+            echo "Резервная копия «Агро P&L»: $name"
+            echo "Создана (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Сервер: $(psql "$DB_URL" -X -tAc 'show server_version')"
+            echo "Клиент: $("$PGBIN/pg_dump" --version)"
+            echo "Коммит репозитория: $GITHUB_SHA"
+            echo
+            echo "schema.sql   — схема public (pg_dump --schema-only)"
+            echo "data.sql     — данные public (pg_dump --data-only)"
+            echo "auth.sql     — данные auth.users и auth.identities"
+            echo "repo.bundle  — git bundle всего репозитория (все ветки и теги)"
+            echo
+            echo "Загруженных файлов в сервисе нет: Supabase Storage не используется."
+            echo "Восстановление: docs/backup.md"
+          } > MANIFEST.txt
+
+          # 4. Архив → gpg AES256 (пароль — из секрета через дескриптор, не в командной строке)
+          tar -C "$WORK/content" -czf "$WORK/$name.tar.gz" .
+          gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
+              --symmetric --cipher-algo AES256 -o "$WORK/$name.tar.gz.gpg" "$WORK/$name.tar.gz" 3<<<"$PASSPHRASE"
+          rm -rf "$WORK/content" "$WORK/$name.tar.gz"
+
+          size=$(stat -c %s "$WORK/$name.tar.gz.gpg")
+          echo "file=$name.tar.gz.gpg" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+          echo "Архив: $name.tar.gz.gpg, $size байт (зашифрован)"
+
+      - name: Загрузка в B2
+        env:
+          FILE: ${{ steps.archive.outputs.file }}
+        run: |
+          set -euo pipefail
+          aws s3 cp "$WORK/$FILE" "s3://$B2_BUCKET/$B2_PREFIX$FILE" \
+            --endpoint-url "$B2_ENDPOINT" --only-show-errors --no-progress
+          # Проверка: файл в бакете того же размера
+          remote=$(aws s3api head-object --bucket "$B2_BUCKET" --key "$B2_PREFIX$FILE" \
+            --endpoint-url "$B2_ENDPOINT" --query ContentLength --output text)
+          local_size=$(stat -c %s "$WORK/$FILE")
+          [ "$remote" = "$local_size" ] || { echo "::error::Размер в B2 ($remote) не совпал с локальным ($local_size)"; exit 1; }
+          echo "Загружено: $B2_PREFIX$FILE"
+
+      - name: Хранить 30 последних — старые удалить
+        run: |
+          set -euo pipefail
+          # Имена agro-pl-YYYYMMDD-HHMMSSZ — по алфавиту = по времени. В B2 удаление без versionId
+          # только прячет файл, поэтому удаляем все версии старых копий.
+          aws s3api list-object-versions --bucket "$B2_BUCKET" --prefix "$B2_PREFIX" \
+            --endpoint-url "$B2_ENDPOINT" --output json > "$WORK/versions.json"
+          jq -r '[(.Versions // [])[], (.DeleteMarkers // [])[]] | map(.Key) | unique | .[]' "$WORK/versions.json" \
+            | grep -E '/agro-pl-[0-9]{8}-[0-9]{6}Z\.tar\.gz\.gpg$' | sort > "$WORK/keys.txt" || true
+          total=$(wc -l < "$WORK/keys.txt")
+          drop=$(( total > KEEP ? total - KEEP : 0 ))
+          echo "Копий в бакете: $total, хранить: $KEEP, удалить: $drop"
+          head -n "$drop" "$WORK/keys.txt" | while read -r key; do
+            jq -r --arg k "$key" '[(.Versions // [])[], (.DeleteMarkers // [])[]] | map(select(.Key == $k)) | .[].VersionId' "$WORK/versions.json" \
+              | while read -r vid; do
+                  aws s3api delete-object --bucket "$B2_BUCKET" --key "$key" --version-id "$vid" \
+                    --endpoint-url "$B2_ENDPOINT" >/dev/null
+                done
+            echo "Удалено: $key"
+          done
+
+      - name: Строка ok в backup_log
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FILE: ${{ steps.archive.outputs.file }}
+          SIZE: ${{ steps.archive.outputs.size }}
+        run: |
+          set -euo pipefail
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -v file="$FILE" -v size="$SIZE" <<'SQL'
+          insert into public.backup_log (status, size_bytes, file_name) values ('ok', :size, :'file');
+          SQL
+          echo "backup_log: ok, $SIZE байт, $FILE"
+
+      # Любой шаг упал — строка error (если до базы можно достучаться); workflow остаётся красным
+      - name: Строка error в backup_log
+        if: failure()
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FILE: ${{ steps.archive.outputs.file }}
+        run: |
+          if [ -z "$DB_URL" ]; then echo "Нет SUPABASE_DB_URL — строку error записать нельзя"; exit 1; fi
+          if psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -v file="${FILE:-}" <<'SQL' >/dev/null 2>&1
+          insert into public.backup_log (status, file_name) values ('error', nullif(:'file', ''));
+          SQL
+          then echo "backup_log: error"; else echo "::warning::Строку error записать не удалось (база недоступна?)"; fi
+          exit 1
+
+      - name: Удалить временные файлы
+        if: always()
+        run: rm -rf "$WORK"
