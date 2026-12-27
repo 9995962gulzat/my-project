@@ -97,8 +97,10 @@ jobs:
           "$PGBIN/pg_dump" "$DB_URL" --data-only   --table=auth.users --table=auth.identities --no-owner --no-privileges -f auth.sql
 
           # 2. Репозиторий: все ветки и теги с полной историей
-          git -C "$GITHUB_WORKSPACE" bundle create "$PWD/repo.bundle" --all 2>/dev/null
-          git bundle verify repo.bundle >/dev/null 2>&1
+          # verify нужен репозиторий (вне его — «need a repository to verify a bundle»), поэтому -C.
+          # Сообщения git не глушим: в них нет данных и секретов, а без них ошибку не найти.
+          git -C "$GITHUB_WORKSPACE" bundle create "$PWD/repo.bundle" --all
+          git -C "$GITHUB_WORKSPACE" bundle verify "$PWD/repo.bundle" >/dev/null
 
           # 3. Опись (без данных)
           {
